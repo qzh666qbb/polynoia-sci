@@ -37,6 +37,6 @@
 
 **技能**：Skill、Native skill delivery、Inline fallback
 
-**沙箱与闸门**：Sandbox、Workspace root、Pending edit、ask-form
+**沙箱与闸门**：Sandbox、Workspace root、Approval mode、Pending edit、ask-form
 
 > ⚠️ 有 **6 组术语当前在仓库内不一致**（含上下文层编号 L1–L9 三套并存）。加码前先看 [`CONTEXT.md` §已知冲突](./CONTEXT.md#已知冲突待收敛)。

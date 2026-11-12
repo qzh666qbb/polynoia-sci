@@ -2,7 +2,7 @@
 
 **作者**: dev + Qoder (AI 协作)
 **日期**: 2026-11-13
-**状态**: 已实现并通过回归（审批 API 104 / MCP 140 / 私聊 7 / CLI 24 / 前端面板 25）；首版为「审批流程版」，**非 OS 沙箱、无全局用户鉴权**
+**状态**: 已实现并通过回归（审批 API 104 / MCP 138 / 私聊 7 / CLI 24 / 前端面板 25）；首版为「审批流程版」，**非 OS 沙箱、无全局用户鉴权**
 **相关**: [ADR-025](../ADR/ADR-025-tool-approval-workflow.md)、ADR-005（merge-mode）、ADR-007（无 Alembic）、ADR-009（长轮询）、ADR-013（角色化 MCP 工具）、[`diff-sandbox-mcp-2026-05-27.md`](diff-sandbox-mcp-2026-05-27.md)
 
 ---
@@ -131,6 +131,8 @@ pending ──approve──▶ approved ──consume──▶ consumed
 
 ## 11. 测试与上线
 
-**测试**：审批 API 104（含能力 scoping、跨 conv/actor 隔离、一次性消费、过期、迁移、cancel 终态回包）；MCP 全量 140；私聊落库 7；CLI 24；前端面板 25；前端 tsc + 生产构建通过。
+**测试**：审批 API 104（含能力 scoping、跨 conv/actor 隔离、一次性消费、过期、迁移、cancel 终态回包）；MCP 全量 138；私聊落库 7；CLI 24；前端面板 25；前端 tsc + 生产构建通过。
+
+**整库回归**（纯审批提交）：后端 958 passed / 8 skipped / 1 failed。唯一失败 `test_hire_creates_contact_with_preset_prompt` 为**既有环境依赖失败**（hire 凭证门控，父提交同样失败），与审批无关；审批相关分组全绿。
 
 **上线**：需**重启后端**以应用 `approval_mode` 列迁移与启动 reap。切换模式取消未执行旧授权，但不追溯停止已运行进程。

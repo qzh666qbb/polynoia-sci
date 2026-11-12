@@ -246,6 +246,11 @@ workspace 的 git 仓库根。**所有 workspace git 命令都在这里跑，单
 锚点：`polynoia/sandbox/_core.py:_workspace_run`；不变量见 `polynoia/sandbox/CLAUDE.md`。
 _Avoid_: 在 worktree 里跑合并命令，或加 `await` 到 `open_workspace_if_exists`（它是 sync `@classmethod`）。
 
+**Approval mode**（工具审批模式）:
+**会话级**旋钮，决定 Polynoia MCP 工具执行前要不要先问人：`manual`（写 / Shell 逐次批）、`auto`（默认，只读 / 协作 / 普通写放行，危险操作才问）、`full_access`（全放行）。全体成员共享，fail-closed，授权一次性消费。
+锚点：`Conversation.approval_mode` + `polynoia/approval_policy.py:classify_tool` + `polynoia/api/tool_permissions.py`；ADR-025。
+_Avoid_: 和 `merge_mode` / `pending-edit` 混为一谈——**approval_mode 管「MCP 工具要不要问人」，是与合并轨正交的新审批轨；merge_mode 管「分支怎么并」；pending-edit 是已废弃的旧手动逐次写入闸门，不复活**。也非 OS 沙箱：批准的 Shell 仍以用户权限访问宿主。
+
 **Pending edit**（待批编辑）:
 **写操作闸门**：手动模式下，agent 要写文件时先挂起，等用户逐次批准。
 锚点：`polynoia/storage/repo/pending_edits.py`；`polynoia/api/routes.py` 的 pending-edits 段；ADR-005。
@@ -276,3 +281,4 @@ _Avoid_: 把两者当同一套审批。**pending-edit 问「能不能写」，as
 ## 变更记录
 
 - 2026-10-02 — 首次建立。词条优先覆盖**已被观察到打架**的概念；编号冲突（§7.1）来自对照 `ADR-002` / `context-system.md` / `_types.py` / `assembler.py` 四处。
+- 2026-11-13 — 新增 §7「Approval mode」词条（工具审批三模式）；`_Avoid_` 澄清它与 `merge_mode`、已废弃 `pending-edit` 的正交关系，并同步 CONTEXT-MAP 路由。锚点对照 `approval_policy.py` / `api/tool_permissions.py` / ADR-025。
