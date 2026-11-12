@@ -14,6 +14,7 @@
 
 ## 基础设施 / 工具
 - [`diff-sandbox-mcp-2026-05-27.md`](diff-sandbox-mcp-2026-05-27.md) — diff / 沙箱 / MCP 工具链设计。
+- [`tool-approval-modes-2026-11-13.md`](tool-approval-modes-2026-11-13.md) — 工具审批三模式(manual/auto/full_access):统一 MCP 拦截、一次性授权、fail closed。⚠️ 审批 ≠ OS 沙箱,首版无全局鉴权(见 ADR-025)。
 
 ## 历史 / 已回滚(保留作决策留痕)
 - [`right-rail-roadmap.md`](right-rail-roadmap.md) — ⚠️ **历史**:含 2026-06-01 Docker project runner 回滚的决策记录(因延迟/复杂度/需求不匹配,改用终端面板)。非当前活跃路线图。

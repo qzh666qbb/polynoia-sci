@@ -37,6 +37,7 @@ import { FloatingProjectAccessBar } from "./FloatingProjectAccessBar";
 import { HarnessPermissionBar } from "./HarnessPermissionBar";
 import { MessageView, isRenderableMessagePayload } from "./MessageView";
 import { ChatMessagesSkeleton } from "./Skeleton";
+import { ToolPermissionsPanel } from "./ToolPermissionsPanel";
 import { sendOptimisticUserMessage } from "./optimisticMessageDelivery";
 import { DiscussionPart } from "./parts/DiscussionPart";
 import { MergedReasoning } from "./parts/MergedReasoning";
@@ -2130,6 +2131,7 @@ export function ChatPane({ convId, members, title }: Props) {
 				    below) so it never floats over / hides message content. */}
 				{/* Agent-initiated questions — floating panel above Composer */}
 				<div className="mx-auto w-full max-w-[var(--composer-measure)]">
+					<ToolPermissionsPanel key={convId} convId={convId} />
 					<AskFormsPanel
 						convId={convId}
 						members={members}

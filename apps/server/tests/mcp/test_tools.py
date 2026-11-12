@@ -250,6 +250,51 @@ async def test_grep(ctx):
 
 
 @pytest.mark.asyncio
+async def test_grep_skips_sensitive_files(ctx):
+    """grep is auto-approved read-only, so it must not leak secret/config files
+    around sensitive-path approval — even when they match the pattern."""
+    root = ctx.sandbox.root
+    (root / "a.txt").write_text("needle public\n", encoding="utf-8")
+    (root / ".env").write_text("SECRET_TOKEN=needle\n", encoding="utf-8")
+    (root / "credentials.json").write_text('{"k":"needle"}\n', encoding="utf-8")
+    (root / "sub").mkdir()
+    (root / "sub" / "id_rsa").write_text("needle private key\n", encoding="utf-8")
+
+    res = await TOOL_REGISTRY["grep"].execute(ctx, {"pattern": "needle"})
+    assert res["kind"] == "results"
+    # Only the public file is reported; no secret path appears in any match.
+    assert all(m.startswith("a.txt:") for m in res["matches"])
+    assert len(res["matches"]) == 1
+    assert res["skipped_sensitive"] >= 3
+    assert "read(path)" in res["note"]
+
+
+@pytest.mark.asyncio
+async def test_grep_sensitive_glob_still_skipped(ctx):
+    root = ctx.sandbox.root
+    (root / ".env").write_text("SECRET_TOKEN=needle\n", encoding="utf-8")
+    res = await TOOL_REGISTRY["grep"].execute(
+        ctx, {"pattern": "needle", "glob": ".env"}
+    )
+    assert res["matches"] == []
+    assert res["skipped_sensitive"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_grep_skips_symlink_escape(ctx, tmp_path):
+    """A file symlink whose target leaves the sandbox must not be followed."""
+    outside = tmp_path / "_outside_secret.txt"
+    outside.write_text("needle outside\n", encoding="utf-8")
+    link = ctx.sandbox.root / "link.txt"
+    link.symlink_to(outside)
+    (ctx.sandbox.root / "inside.txt").write_text("needle inside\n", encoding="utf-8")
+
+    res = await TOOL_REGISTRY["grep"].execute(ctx, {"pattern": "needle"})
+    assert all(m.startswith("inside.txt:") for m in res["matches"])
+    assert len(res["matches"]) == 1
+
+
+@pytest.mark.asyncio
 async def test_glob(ctx):
     await TOOL_REGISTRY["write"].execute(ctx, {"path": "a.py", "content": "x"})
     await TOOL_REGISTRY["write"].execute(ctx, {"path": "sub/b.py", "content": "y"})

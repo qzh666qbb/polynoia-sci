@@ -176,6 +176,8 @@ class ConversationRow(Base):
     # Merge gate. Manual is retained only for legacy rows; new conversations
     # are pinned to auto by the API.
     merge_mode: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
+    # Tool approval is independent of branch merging and OS isolation.
+    approval_mode: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=_utcnow, onupdate=_utcnow, nullable=False
@@ -191,6 +193,32 @@ class ConversationRow(Base):
     pins: Mapped[list["PinRow"]] = relationship(
         "PinRow", cascade="all, delete-orphan", back_populates="conversation"
     )
+
+
+class ToolApprovalRow(Base):
+    """One immutable tool request and a single-use execution authorization.
+
+    Kept separate from the legacy pending-edit/merge-conflict workflows.
+    The callback capability digest scopes requests to the originating MCP turn.
+    """
+
+    __tablename__ = "tool_approvals"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    conv_id: Mapped[str] = mapped_column(
+        String(26), ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    agent_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    capability_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    tool_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    args_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    args_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 # ── Pin ──────────────────────────────────────────────────────────────

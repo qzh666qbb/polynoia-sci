@@ -76,6 +76,35 @@ export type PendingAccess = {
 	decided_at: string | null;
 };
 
+/** Conversation-wide tool approvals, independent of merge/pending-edit gates. */
+export type ApprovalMode = "manual" | "auto" | "full_access";
+
+export type ToolApproval = {
+	id: string;
+	conv_id: string;
+	agent_id: string;
+	tool_name: string;
+	args: Record<string, unknown>;
+	mode: ApprovalMode;
+	reason: string;
+	status: "pending" | "approved" | "rejected" | "expired" | "cancelled" | "consumed";
+	created_at: string;
+	expires_at: string;
+};
+
+export type ToolPermissionsSnapshot = {
+	mode: ApprovalMode;
+	sandbox: "workspace-only";
+	pending: ToolApproval[];
+};
+
+export type ToolPermissionsUpdate = {
+	mode: ApprovalMode;
+	confirm_full_access?: boolean;
+};
+
+export type ToolApprovalDecision = "approve" | "reject";
+
 export type HarnessPermission = {
 	id: string;
 	conv_id: string;
@@ -216,7 +245,9 @@ async function responseError(res: Response): Promise<Error> {
 	} catch {
 		// Plain-text errors are already actionable.
 	}
-	return new Error(detail || `${res.status} ${res.statusText}`);
+	return Object.assign(new Error(detail || `${res.status} ${res.statusText}`), {
+		status: res.status,
+	});
 }
 
 async function getJSON<T>(path: string, timeoutMs = 12000): Promise<T> {
@@ -373,6 +404,25 @@ export const api = {
 	agents: () => getJSON<Agent[]>("/api/agents"),
 	servers: () => getJSON<Server[]>("/api/servers"),
 	workspaces: () => getJSON<Workspace[]>("/api/workspaces"),
+
+	// Tool approval policy is shared by every member of this conversation.
+	getToolPermissions: (convId: string) =>
+		getJSON<ToolPermissionsSnapshot>(
+			`/api/conversations/${encodeURIComponent(convId)}/tool-permissions`,
+		),
+	updateToolPermissions: (convId: string, body: ToolPermissionsUpdate) =>
+		mutationJSON<ToolPermissionsSnapshot>(
+			"PATCH",
+			`/api/conversations/${encodeURIComponent(convId)}/tool-permissions`,
+			body,
+			12000,
+		),
+	decideToolApproval: (convId: string, id: string, decision: ToolApprovalDecision) =>
+		postJSON<ToolApproval>(
+			`/api/conversations/${encodeURIComponent(convId)}/tool-approvals/${encodeURIComponent(id)}/decide`,
+			{ decision },
+			12000,
+		),
 
 	// Conversations
 	conversations: (filters?: {

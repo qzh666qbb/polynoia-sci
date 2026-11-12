@@ -1,0 +1,108 @@
+"""Conservative tool approval policy, NOT an OS security sandbox.
+
+Unknown shell syntax/tools require human approval. A classifier is never used
+as evidence that an arbitrary shell program cannot access the host or network.
+Hard tool-role/path/host-process checks run separately, including in full access.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shlex
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any, Literal
+
+ApprovalMode = Literal["manual", "auto", "full_access"]
+APPROVAL_MODES = {"manual", "auto", "full_access"}
+APPROVAL_TTL_SECONDS = 600
+
+# These are platform coordination operations, not arbitrary file/network APIs.
+# Their existing membership and human decision gates are not bypassed here.
+_COLLABORATION = {
+    "dispatch", "discuss", "continue_discussion", "remember", "recall",
+    "report", "ask_user", "request_project_access", "present", "search_literature",
+}
+_READ_TOOLS = {"read", "grep", "glob", "wait"}
+_SENSITIVE_NAMES = {
+    ".git", ".polynoia", ".ssh", ".aws", ".config", ".claude", ".codex",
+    ".opencode", "credentials.json", "id_rsa", "id_ed25519", "AGENTS.md", "CLAUDE.md",
+}
+
+
+@dataclass(frozen=True)
+class ApprovalDecision:
+    ask: bool
+    reason: str
+
+
+def arguments_digest(tool: str, arguments: dict[str, Any]) -> str:
+    payload = json.dumps(
+        {"tool": tool, "args": arguments}, sort_keys=True, ensure_ascii=False,
+        separators=(",", ":"), allow_nan=False,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def sensitive_path(value: str) -> bool:
+    parts = PurePosixPath(value.replace("\\", "/")).parts
+    return any(
+        p in _SENSITIVE_NAMES or p.startswith(".env") or p.endswith((".pem", ".key"))
+        for p in parts
+    )
+
+
+def _simple_read_command(command: str) -> bool:
+    # Do not try to parse a programming language with keyword blacklists.
+    # Only these literal forms are eligible. No expansion, redirects, pipelines,
+    # assignments, absolute executable paths, chaining or interpreter invocations.
+    if not command or re.search(r"[\n\r;&|<>`$(){}*?\[\]~\\]", command):
+        return False
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return False
+    if argv in (["pwd"], ["pwd", "-P"], ["pwd", "-L"]):
+        return True
+    if not argv or argv[0] != "ls":
+        return False
+    for arg in argv[1:]:
+        if arg == "--":
+            continue
+        if arg.startswith("-"):
+            if not re.fullmatch(r"-[alhF]+", arg):
+                return False
+        elif (
+            not re.fullmatch(r"[A-Za-z0-9_./ -]+", arg)
+            or arg.startswith("/")
+            or ".." in PurePosixPath(arg).parts
+            or sensitive_path(arg)
+        ):
+            return False
+    return True
+
+
+def classify_tool(mode: str, tool: str, arguments: dict[str, Any]) -> ApprovalDecision:
+    if mode not in APPROVAL_MODES:
+        raise ValueError("invalid approval mode")
+    if mode == "full_access":
+        return ApprovalDecision(False, "unrestricted")
+    if tool in _COLLABORATION:
+        return ApprovalDecision(False, "collaboration")
+    path = arguments.get("path", "")
+    if isinstance(path, str) and sensitive_path(path):
+        return ApprovalDecision(True, "sensitive_path")
+    if tool in _READ_TOOLS:
+        return ApprovalDecision(False, "read_only")
+    if tool in {"write", "edit"}:
+        return ApprovalDecision(mode == "manual", "workspace_edit")
+    if tool == "bash":
+        command = arguments.get("command")
+        low_risk = isinstance(command, str) and _simple_read_command(command)
+        return ApprovalDecision(mode == "manual" or not low_risk, "shell_command")
+    if tool in {"run_background", "kill"}:
+        return ApprovalDecision(True, "process_control")
+    if tool == "resolve_conflict":
+        return ApprovalDecision(True, "conflict_write")
+    return ApprovalDecision(True, "unknown_tool")

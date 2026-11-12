@@ -31,6 +31,7 @@ from typing import Any, ClassVar
 import httpx
 from mcp.types import Tool, ToolAnnotations
 
+from polynoia.approval_policy import sensitive_path
 from polynoia.sandbox import Sandbox
 
 log = logging.getLogger(__name__)
@@ -1247,8 +1248,25 @@ class _GrepTool(_ToolBase):
         base = ctx._resolve_read(args.get("path", "."))
         pattern = args["pattern"]
         glob = args.get("glob")
-        matches = []
+        matches: list[str] = []
+        skipped_sensitive = 0
         rx = re.compile(pattern)
+
+        def payload(truncated: bool) -> dict[str, Any]:
+            out: dict[str, Any] = {
+                "kind": "truncated" if truncated else "results",
+                "matches": matches,
+                "total": len(matches),
+            }
+            if skipped_sensitive:
+                out["skipped_sensitive"] = skipped_sensitive
+                out["note"] = (
+                    f"Skipped {skipped_sensitive} sensitive file(s) (secrets/config). "
+                    "grep never reads them; use read(path) to request approval for a "
+                    "specific file."
+                )
+            return out
+
         for root, _dirs, files in os.walk(base):
             # skip .git and .polynoia
             if "/.git" in root or "/.polynoia" in root:
@@ -1257,17 +1275,30 @@ class _GrepTool(_ToolBase):
                 if glob and not fnmatch.fnmatch(fn, glob):
                     continue
                 fp = Path(root) / fn
+                rel = fp.relative_to(base)
+                # grep is auto-approved as read-only, so it must not become a
+                # side channel around sensitive-path approval. Skip secret/config
+                # files unconditionally (even in full access) and point the agent
+                # at an explicit read(path), which IS approval-gated.
+                if sensitive_path(str(rel)):
+                    skipped_sensitive += 1
+                    continue
+                # Per-file boundary re-check: os.walk can yield symlinks whose
+                # target escapes the sandbox/workspace — don't follow them.
+                try:
+                    ctx._resolve_read(str(fp))
+                except PermissionError:
+                    continue
                 try:
                     text = fp.read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     continue
                 for i, line in enumerate(text.splitlines(), 1):
                     if rx.search(line):
-                        rel = fp.relative_to(base)
                         matches.append(f"{rel}:{i}:{line}")
                         if len(matches) >= 200:
-                            return {"kind": "truncated", "matches": matches, "total": 200}
-        return {"kind": "results", "matches": matches, "total": len(matches)}
+                            return payload(truncated=True)
+        return payload(truncated=False)
 
 
 class _GlobTool(_ToolBase):

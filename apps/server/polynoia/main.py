@@ -14,6 +14,7 @@ from polynoia.api.quality_routes import router as quality_router
 from polynoia.api.role_presets import router as role_presets_router
 from polynoia.api.routes import router
 from polynoia.api.terminal import router as terminal_router
+from polynoia.api.tool_permissions import router as tool_permissions_router
 from polynoia.api.workspace_files import router as workspace_files_router
 from polynoia.api.workspaces_routes import router as workspaces_router
 from polynoia.api.ws_conv import ws_router
@@ -40,6 +41,8 @@ logging.basicConfig(
 async def lifespan(_app: FastAPI):
     # Startup: ensure DB schema + seed-if-empty
     await bootstrap_db()
+    from polynoia.storage.repo.tool_approvals import reap_tool_approvals
+
     # Reap any tool-call payloads left at running/pending from a previous
     # process that died mid-turn (uvicorn --reload, kill, OOM …). Without
     # this, the UI's 进行中 spinner sticks forever on those tool cards.
@@ -48,6 +51,7 @@ async def lifespan(_app: FastAPI):
     # right-rail panel's phantom-running entries. (No OS kill: the pgid may have
     # been reused by an unrelated process.)
     async with SessionLocal() as _s:
+        await reap_tool_approvals(_s)
         _reaped = await reap_orphan_tool_calls(_s)
         _reaped_proc = await reap_stale_process_runs(_s)
         # Close chat terminal cards stranded at 运行中 by the dead prior instance.
@@ -180,6 +184,7 @@ def create_app() -> FastAPI:
     app.include_router(workspaces_router)
     app.include_router(contacts_router)
     app.include_router(conversations_router)
+    app.include_router(tool_permissions_router)
     app.include_router(quality_router)
     app.include_router(role_presets_router)
     app.include_router(ws_router)

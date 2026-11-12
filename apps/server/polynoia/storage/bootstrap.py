@@ -49,6 +49,11 @@ _DROP_TABLES: tuple[str, ...] = ("turn_events",)
 _SCHEMA_PATCHES: list[tuple[str, str, str]] = [
     (
         "conversations",
+        "approval_mode",
+        "ALTER TABLE conversations ADD COLUMN approval_mode VARCHAR(16) NOT NULL DEFAULT 'auto'",
+    ),
+    (
+        "conversations",
         "merge_mode",
         "ALTER TABLE conversations ADD COLUMN merge_mode VARCHAR(16) NOT NULL DEFAULT 'auto'",
     ),

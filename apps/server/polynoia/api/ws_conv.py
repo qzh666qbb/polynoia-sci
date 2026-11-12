@@ -98,6 +98,7 @@ from polynoia.sandbox import Sandbox, workspace_merge_lock, workspace_root_for
 from polynoia.storage import repo as storage_repo
 from polynoia.storage.db import SessionLocal
 from polynoia.storage.models import MESSAGE_ID_MAX_LENGTH, MessageRow
+from polynoia.storage.repo.tool_approvals import cancel_tool_approvals, has_waiting_tool_approvals
 from polynoia.transport.adapter_to_chunk import adapter_events_to_chunks
 from polynoia.transport.ui_message_chunk import encode_polynoia_card
 
@@ -408,6 +409,52 @@ def _should_skip_mention_chain(
         or turn_discussed
         or burst_started
     )
+
+
+async def _ensure_dm_conversation(conv_id: str) -> None:
+    """Materialize a synthetic contact DM (``dm-<agentId>``) on its first message.
+
+    The web client opens a contact DM with a client-side ``dm-<agentId>`` id and
+    NO DB row until the first user message (see ``apps/web/src/lib/api.ts``
+    ``getConv``). Tool approval is keyed on a real ``ConversationRow`` — without
+    one, the first MCP callback 404s and every tool is denied. This first-message
+    ingress is the authoritative place to create the row, keeping the SAME id so
+    any existing synthetic history stays attached. Members are canonical
+    ``[you, agent]``; an unknown agent is left untouched (the dispatcher emits its
+    normal error). Idempotent and race-safe against a concurrent first message.
+    """
+    if not conv_id.startswith("dm-"):
+        return
+    agent_id = conv_id[len("dm-") :]
+    if not agent_id:
+        return
+    from polynoia.domain.entities import Conversation
+
+    async with SessionLocal() as session:
+        if await storage_repo.get_conversation(session, conv_id) is not None:
+            return
+        agent = next(
+            (a for a in await storage_repo.list_agents(session) if a.id == agent_id),
+            None,
+        )
+        if agent is None:
+            return
+        conv = Conversation(
+            id=conv_id,
+            workspace_id=None,
+            title=agent.name or f"@{agent_id} 1v1",
+            members=["you", agent_id],
+            direct=True,
+            group=False,
+            merge_mode="auto",
+        )
+        try:
+            await storage_repo.create_conversation(session, conv)
+            await session.commit()
+        except IntegrityError:
+            # A concurrent first message (or an explicit create) won the race;
+            # the row now exists, which is all we need.
+            await session.rollback()
 
 
 @ws_router.websocket("/ws/conv/{conv_id}")
@@ -1980,7 +2027,7 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                                             _wd_sess, conv_id
                                         ) or await storage_repo.has_waiting_pending_access(
                                             _wd_sess, conv_id
-                                        )
+                                        ) or await has_waiting_tool_approvals(_wd_sess, conv_id)
                                 # A long-running bash streams to /terminal-card (not
                                 # the adapter chunk stream this watchdog sees) and
                                 # heartbeats every ~5s. If that activity is fresh, the
@@ -2255,6 +2302,9 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                 # them abandoned so the review card disappears + audit is honest.
                 with suppress(Exception):
                     await _abandon_in_flight_pending_edits(conv_id, agent_id)
+                    async with SessionLocal() as approval_session:
+                        await cancel_tool_approvals(approval_session, conv_id, agent_id)
+                        await approval_session.commit()
                 # Persist whatever the agent produced before the user aborted +
                 # an "aborted" marker, so the interrupted turn 回显 on reload
                 # (neutral tone, not a red error — reason="aborted").
@@ -2298,6 +2348,9 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                 # turn's MCP was waiting on are now orphans.
                 with suppress(Exception):
                     await _abandon_in_flight_pending_edits(conv_id, agent_id)
+                    async with SessionLocal() as approval_session:
+                        await cancel_tool_approvals(approval_session, conv_id, agent_id)
+                        await approval_session.commit()
                 # Persist the partial work trace (files were really written) +
                 # the error itself BEFORE returning, so a mid-stream crash still
                 # 回显 on reload instead of looking like a silent stop.
@@ -3979,6 +4032,14 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                 # waits, while an earlier frame can never be persisted/routed after
                 # a later frame from another socket.
                 async with RUNTIME.user_message_lock(conv_id):
+                    # A contact DM has no DB row until now; create it so tool
+                    # approval (keyed on ConversationRow) works from message #1.
+                    # Best-effort: a hiccup must not block durable persistence —
+                    # the next message retries, and non-DM convs are untouched.
+                    try:
+                        await _ensure_dm_conversation(conv_id)
+                    except Exception:
+                        log.exception("dm materialization failed: conv=%s", conv_id)
                     code_sha = await _bounded_workspace_head_for_conv(conv_id)
                     try:
                         mid, inserted, user_payload = await persist_user_message(

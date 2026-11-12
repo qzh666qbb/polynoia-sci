@@ -20,6 +20,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, TextContent, Tool
 
+from polynoia.mcp.approval import ApprovalDeniedError, ToolApproval
 from polynoia.mcp.tools import ToolContext, tools_for_role
 
 # Audit-summary fields lifted from a tool's result dict into the `tool.end` trail.
@@ -173,7 +174,7 @@ def _wrap_result(result: Any) -> list[TextContent] | CallToolResult:
     completion. Otherwise return the plain text block."""
     block = _text_block(result)
     if isinstance(result, dict) and (
-        result.get("kind") == "error" or result.get("timed_out") is True
+        result.get("kind") in {"error", "rejected", "blocked"} or result.get("timed_out") is True
     ):
         return CallToolResult(isError=True, content=[block])
     return [block]
@@ -265,7 +266,19 @@ class _ConcurrencyGate:
                 return
             ev = asyncio.Event()
             self._waiters.append((writer, ev))
-        await ev.wait()
+        try:
+            await ev.wait()
+        except asyncio.CancelledError:
+            async with self._state:
+                try:
+                    self._waiters.remove((writer, ev))
+                    granted = False
+                except ValueError:
+                    # The grant raced cancellation: release the slot we own.
+                    granted = True
+            if granted:
+                await self.release(writer=writer)
+            raise
 
     async def release(self, *, writer: bool) -> None:
         async with self._state:
@@ -284,6 +297,31 @@ class _ConcurrencyGate:
                 ev.set()
                 if w:
                     break
+
+
+async def _execute_with_approval(
+    impl: Any, ctx: ToolContext, arguments: dict[str, Any], name: str, gate: _ConcurrencyGate,
+) -> dict[str, Any]:
+    """Wait for the user outside execution locks/timeouts; consume once inside."""
+    approval = ToolApproval(ctx, name, arguments)
+    acquired = False
+    writer = not getattr(impl, "is_concurrent_safe", False)
+    try:
+        await approval.prepare()
+        if not getattr(impl, "human_wait", False):
+            await gate.acquire(writer=writer)
+            acquired = True
+        await approval.consume()
+        return await _execute_bounded(impl, ctx, arguments, name)
+    except (ApprovalDeniedError, PermissionError) as exc:
+        ctx.append_audit("tool.approval.denied", {"tool": name, "reason": str(exc)})
+        return {"kind": "rejected", "error": str(exc), "tool": name}
+    except TimeoutError:
+        return {"kind": "rejected", "error": "approval expired; tool was not executed", "tool": name}
+    finally:
+        if acquired:
+            await gate.release(writer=writer)
+        await approval.cancel()
 
 
 async def run_server(
@@ -337,20 +375,8 @@ async def run_server(
         ctx.append_audit("tool.start", {
             "tool": name, "role": role, "args_preview": _arg_preview(arguments),
         })
-        # human_wait tools (ask_user / project-access) block on the USER, not on
-        # compute — they must NOT hold the concurrency gate or they'd freeze every
-        # other tool in the conv until the user answers. Run them ungated, exactly
-        # as _execute_bounded exempts them from the timeout.
-        _gated = not getattr(impl, "human_wait", False)
-        _writer = not getattr(impl, "is_concurrent_safe", False)
         try:
-            if _gated:
-                await gate.acquire(writer=_writer)
-            try:
-                result = await _execute_bounded(impl, ctx, arguments, name)
-            finally:
-                if _gated:
-                    await gate.release(writer=_writer)
+            result = await _execute_with_approval(impl, ctx, arguments, name, gate)
         except Exception as exc:
             ctx.append_audit("tool.error", {
                 "tool": name, "error": str(exc), "type": type(exc).__name__,

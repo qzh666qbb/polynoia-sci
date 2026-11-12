@@ -175,6 +175,8 @@ class Conversation(BaseModel):
     # Auto:   orchestrator merges agent branches into main automatically
     #         after all sub-tasks finish.
     merge_mode: Literal["auto", "manual"] = "auto"
+    # Conversation-wide tool approval; never changes merge or sandbox policy.
+    approval_mode: Literal["manual", "auto", "full_access"] = "auto"
 
     @field_serializer("created_at", "updated_at", "last_message_at", when_used="json")
     def _ser_utc(self, v: datetime | None) -> str | None:

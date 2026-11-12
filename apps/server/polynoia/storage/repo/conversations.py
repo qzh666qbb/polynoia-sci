@@ -20,6 +20,7 @@ from polynoia.storage.models import (
     PinRow,
     PolynoiaTurnRow,
     ProcessRunRow,
+    ToolApprovalRow,
 )
 
 # ── Conversation ─────────────────────────────────────────────────────
@@ -45,6 +46,7 @@ def _conv_from_row(r: ConversationRow) -> Conversation:
         draft_text=r.draft_text or "",
         draft_attachments=r.draft_attachments or [],
         merge_mode=r.merge_mode,  # type: ignore[arg-type]
+        approval_mode=r.approval_mode,  # type: ignore[arg-type]
     )
 
 
@@ -82,6 +84,7 @@ async def delete_conversation(session: AsyncSession, conv_id: str) -> bool:
         ConflictRow,
         PendingEditRow,
         PendingAccessRow,
+        ToolApprovalRow,
         ConvMemoryRow,
         ConversationEventRow,
         PolynoiaTurnRow,
@@ -123,6 +126,9 @@ async def clear_conversation_messages(session: AsyncSession, conv_id: str) -> in
     )
     await session.execute(
         PendingAccessRow.__table__.delete().where(PendingAccessRow.conv_id == conv_id)
+    )
+    await session.execute(
+        ToolApprovalRow.__table__.delete().where(ToolApprovalRow.conv_id == conv_id)
     )
     await session.execute(
         ConversationEventRow.__table__.delete().where(ConversationEventRow.conv_id == conv_id)
@@ -216,6 +222,7 @@ async def create_conversation(session: AsyncSession, c: Conversation) -> Convers
             draft_attachments=c.draft_attachments or [],
             last_message_at=c.last_message_at,
             merge_mode=c.merge_mode,
+            approval_mode=c.approval_mode,
         )
     )
     await session.flush()
