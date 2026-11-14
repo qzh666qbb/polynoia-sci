@@ -281,7 +281,7 @@ type Store = {
 	// Active selection
 	activeWorkspaceId: string | null;
 	activeConvId: string | null;
-	view: "inbox" | "marketplace" | "archive" | "chat" | "quality" | "contacts";
+	view: "inbox" | "marketplace" | "archive" | "chat" | "quality" | "contacts" | "literature";
 
 	// i18n
 	lang: import("./lib/i18n").Lang;
@@ -349,7 +349,14 @@ type Store = {
 	setActiveWorkspace: (id: string | null) => void;
 	setActiveConv: (id: string | null) => void;
 	setView: (
-		v: "inbox" | "marketplace" | "archive" | "chat" | "quality" | "contacts",
+		v:
+			| "inbox"
+			| "marketplace"
+			| "archive"
+			| "chat"
+			| "quality"
+			| "contacts"
+			| "literature",
 	) => void;
 	setLang: (l: import("./lib/i18n").Lang) => void;
 	/** Active conversation's merge gate (auto = orchestrator resolves conflicts;
@@ -562,6 +569,13 @@ type Store = {
 	 * conv switch. */
 	servicesView: boolean;
 	toggleServicesView: () => void;
+
+	/** Mediation view replaces the file tree in the right rail — progress Q&A,
+	 * checkpoint cards (answered ≠ applied) and intervention receipts for the
+	 * active conv (§21.2). Mutually exclusive with servicesView/terminalOpen;
+	 * reset on conv switch. */
+	mediationView: boolean;
+	toggleMediationView: () => void;
 
 	/** Legacy pending-edit cursor. Index into the active conv's pending list;
 	 * clamped by consumers. Reset on conv switch. */
@@ -798,6 +812,7 @@ export const useStore = create<Store>((set, get) => ({
 	reviewIndex: 0,
 	terminalOpen: false,
 	servicesView: false,
+	mediationView: false,
 
 	openCodeFile: null,
 	setOpenCodeFile: (f) => set({ openCodeFile: f }),
@@ -869,6 +884,7 @@ export const useStore = create<Store>((set, get) => ({
 			reviewIndex: 0,
 			terminalOpen: false,
 			servicesView: false,
+			mediationView: false,
 		}),
 	openCommitsTab: () =>
 		// Also collapse the right preview rail: the entry button lives INSIDE it,
@@ -892,11 +908,19 @@ export const useStore = create<Store>((set, get) => ({
 		set((s) => ({
 			terminalOpen: !s.terminalOpen,
 			servicesView: s.terminalOpen ? s.servicesView : false,
+			mediationView: s.terminalOpen ? s.mediationView : false,
 		})),
 	toggleServicesView: () =>
 		set((s) => ({
 			servicesView: !s.servicesView,
 			terminalOpen: s.servicesView ? s.terminalOpen : false,
+			mediationView: s.servicesView ? s.mediationView : false,
+		})),
+	toggleMediationView: () =>
+		set((s) => ({
+			mediationView: !s.mediationView,
+			terminalOpen: s.mediationView ? s.terminalOpen : false,
+			servicesView: s.mediationView ? s.servicesView : false,
 		})),
 
 	// Left sidebar full-collapse (persisted). VS Code Cmd+B idiom.
@@ -1003,6 +1027,7 @@ export const useStore = create<Store>((set, get) => ({
 			activeConvId: id,
 			view: "chat",
 			servicesView: false,
+			mediationView: false,
 			terminalOpen: false,
 		}),
 	setReplyingTo: (value) => set({ replyingTo: value }),

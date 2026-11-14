@@ -2,9 +2,20 @@ import { getServerHttpBase } from "./runtime-config";
 /** HTTP API client — Polynoia server REST. */
 import type {
 	Agent,
+	AskMediatorResult,
+	CheckpointCard,
 	ConflictFile,
+	EmbeddingConfigView,
+	IndexStatus,
+	InterventionSummary,
+	Literature,
+	LiteratureSearchHit,
+	MediationPicture,
+	MediationSession,
 	Provider,
 	ProxyKind,
+	ResolveCheckpointResult,
+	RespondCheckpointResult,
 	Server,
 	Workspace,
 } from "./types";
@@ -271,7 +282,7 @@ async function getJSON<T>(path: string, timeoutMs = 12000): Promise<T> {
 }
 
 async function mutationJSON<T>(
-	method: "POST" | "PATCH" | "DELETE",
+	method: "POST" | "PUT" | "PATCH" | "DELETE",
 	path: string,
 	body?: unknown,
 	timeoutMs?: number,
@@ -308,6 +319,10 @@ async function postJSON<T>(
 
 async function patchJSON<T>(path: string, body?: unknown): Promise<T> {
 	return mutationJSON("PATCH", path, body);
+}
+
+async function putJSON<T>(path: string, body?: unknown): Promise<T> {
+	return mutationJSON("PUT", path, body);
 }
 
 async function deleteJSON<T>(path: string, timeoutMs?: number): Promise<T> {
@@ -457,6 +472,20 @@ export const api = {
 	}) =>
 		postJSON<{ workspace: Workspace; main_conv_id: string | null }>(
 			"/api/workspaces",
+			body,
+		),
+	/** One-click research workspace: project + 5-role team (presets + skills)
+	 * + a seeded group brief conversation. adapter_id + model apply to all roles. */
+	createResearchWorkspace: (body: {
+		name?: string;
+		adapter_id: string;
+		model: string;
+		api_key?: string;
+		api_base_url?: string;
+		use_host_credentials_unverified?: boolean;
+	}) =>
+		postJSON<{ workspace: Workspace; contacts: Agent[]; conv_id: string }>(
+			"/api/research/workspace",
 			body,
 		),
 	/** Installed skill packages (folder per skill). */
@@ -1115,6 +1144,41 @@ export const api = {
 			}>;
 		}>(`/api/benchmark/runs${qs ? `?${qs}` : ""}`);
 	},
+	/** Writing-quality metrics (blueprint §7 / P1-D), aggregated from recorded
+	 *  writing/ benchmark runs and grouped by version / variant. The caliber
+	 *  (version, variant, alignment method) travels with every group. */
+	writingQuality: () =>
+		getJSON<{
+			groups: Array<{
+				set_id: string;
+				version: string;
+				variant: string;
+				discipline: string;
+				schema_version: string;
+				n_runs: number;
+				n_passed: number;
+				metrics: {
+					citation_truth_rate: number | null;
+					claim_evidence_alignment: number | null;
+					consistency_pass: number | null;
+				};
+				avg_review_rounds: number | null;
+				composite: number | null;
+				alignment_methods: string[];
+				latest_ran_at: string | null;
+			}>;
+			overall: {
+				n_runs: number;
+				metrics: {
+					citation_truth_rate: number | null;
+					claim_evidence_alignment: number | null;
+					consistency_pass: number | null;
+				};
+				avg_review_rounds: number | null;
+				composite: number | null;
+			};
+			total_runs: number;
+		}>("/api/quality/writing"),
 	/** Trigger a browser download of a single workspace file (any type/size). */
 	downloadWorkspaceFile: (wsId: string, path: string) => {
 		const url = `/api/workspaces/${wsId}/files/download?path=${encodeURIComponent(path)}`;
@@ -1252,4 +1316,163 @@ export const api = {
 	 * stale connection-pool handles 500 every DB-touching endpoint. */
 	systemReset: () =>
 		postJSON<{ ok: boolean; message: string }>("/api/system/reset"),
+
+	// ── Literature library (科研文献库) ──
+	listLiterature: (params?: {
+		workspaceId?: string | null;
+		status?: string;
+		tag?: string;
+		q?: string;
+	}) => {
+		const qs = new URLSearchParams();
+		if (params?.workspaceId) qs.set("workspace_id", params.workspaceId);
+		if (params?.status) qs.set("status", params.status);
+		if (params?.tag) qs.set("tag", params.tag);
+		if (params?.q) qs.set("q", params.q);
+		const suffix = qs.toString() ? `?${qs.toString()}` : "";
+		return getJSON<Literature[]>(`/api/literature${suffix}`);
+	},
+	createLiterature: (body: {
+		workspace_id?: string | null;
+		title: string;
+		authors?: string[];
+		year?: number | null;
+		venue?: string | null;
+		doi?: string | null;
+		url?: string | null;
+		abstract?: string | null;
+		tags?: string[];
+		notes?: string;
+		status?: string;
+	}) => postJSON<Literature>("/api/literature", body),
+	uploadLiterature: (file: File, workspaceId?: string | null) => {
+		const qs = new URLSearchParams({ name: file.name });
+		if (workspaceId) qs.set("workspace_id", workspaceId);
+		return fetch(apiUrl(`/api/literature/upload?${qs.toString()}`), {
+			method: "POST",
+			headers: { "content-type": "application/pdf" },
+			body: file,
+		}).then(async (r) => {
+			if (!r.ok) throw await responseError(r);
+			return (await r.json()) as Literature;
+		});
+	},
+	updateLiterature: (id: string, fields: Record<string, unknown>) =>
+		patchJSON<Literature>(`/api/literature/${id}`, fields),
+	getLiterature: (id: string) => getJSON<Literature>(`/api/literature/${id}`),
+	deleteLiterature: (id: string) =>
+		deleteJSON<{ ok: boolean }>(`/api/literature/${id}`),
+	literaturePdfUrl: (id: string) => apiUrl(`/api/literature/${id}/pdf`),
+	literatureTextUrl: (id: string) => apiUrl(`/api/literature/${id}/text`),
+	exportBibtex: (workspaceId?: string | null) => {
+		const qs = workspaceId
+			? `?workspace_id=${encodeURIComponent(workspaceId)}`
+			: "";
+		triggerDownload(`/api/literature/export/bibtex${qs}`);
+	},
+
+	// ── Research RAG (双模式嵌入 + 向量索引) ──
+	getEmbeddingConfig: () =>
+		getJSON<EmbeddingConfigView>("/api/research/embedding-config"),
+	updateEmbeddingConfig: (body: {
+		mode: "local" | "api";
+		local_model?: string;
+		api_base_url?: string;
+		api_model?: string;
+		api_key?: string;
+	}) => putJSON<EmbeddingConfigView>("/api/research/embedding-config", body),
+	testEmbeddingConfig: (body?: {
+		mode?: "local" | "api";
+		local_model?: string;
+		api_base_url?: string;
+		api_model?: string;
+		api_key?: string;
+	}) =>
+		postJSON<{ ok: boolean; dim: number; mode: string; model_id: string }>(
+			"/api/research/embedding-config/test",
+			body ?? {},
+			180000,
+		),
+	getIndexStatus: () => getJSON<IndexStatus>("/api/research/index/status"),
+	rebuildIndex: () =>
+		postJSON<{ ok: boolean; job: IndexStatus["job"] }>(
+			"/api/research/index/rebuild",
+			{},
+		),
+	searchLiterature: (query: string, workspaceId?: string | null, topK = 5) =>
+		postJSON<{ results: LiteratureSearchHit[] }>("/api/research/search", {
+			query,
+			workspace_id: workspaceId ?? null,
+			top_k: topK,
+		}),
+
+	// ── U8 mediation panel (§20.4, §21.2/21.4/21.5) ──────────────────
+	/** One conv's mediation picture: server resolves the latest Run, ensures an
+	 * assist session, and aggregates checkpoints/interventions/released answers. */
+	getMediation: (convId: string) =>
+		getJSON<MediationPicture>(`/api/conversations/${convId}/mediation`),
+
+	/** Ask the mediator a progress question. Released only via the Output
+	 * ReleaseGate; content is null for shadow/denied. Idempotent by evidence+hash. */
+	askMediator: (sessionId: string, question: string, runId?: string | null) =>
+		postJSON<AskMediatorResult>(
+			`/api/mediator-sessions/${sessionId}/utterances`,
+			{ question, kind: "progress_query", run_id: runId ?? null },
+			60000,
+		),
+
+	/** The full checkpoint card (answered ≠ applied made explicit). */
+	getCheckpointCard: (checkpointId: string) =>
+		getJSON<CheckpointCard>(`/api/interaction-checkpoints/${checkpointId}`),
+
+	/** Answer a presented checkpoint. Queues an Intervention; never marks applied.
+	 * `response` is e.g. {option:"approve"} for confirm/single kinds (§23.6). */
+	respondCheckpoint: (
+		checkpointId: string,
+		response: Record<string, unknown>,
+		clientRequestId?: string,
+	) =>
+		postJSON<RespondCheckpointResult>(
+			`/api/interaction-checkpoints/${checkpointId}/responses`,
+			{ response, client_request_id: clientRequestId ?? null },
+			12000,
+		),
+
+	/** Close the card without answering (presented → dismissed). */
+	dismissCheckpoint: (checkpointId: string) =>
+		postJSON<ResolveCheckpointResult>(
+			`/api/interaction-checkpoints/${checkpointId}/dismiss`,
+			{},
+		),
+
+	/** “本次任务不再提醒类似问题” — dismiss + same-signature cooldown. */
+	snoozeCheckpoint: (checkpointId: string) =>
+		postJSON<ResolveCheckpointResult>(
+			`/api/interaction-checkpoints/${checkpointId}/snooze`,
+			{},
+		),
+
+	/** Withdraw a still-queued Intervention before it is injected (§16). */
+	cancelIntervention: (interventionId: string) =>
+		postJSON<InterventionSummary>(
+			`/api/interventions/${interventionId}/cancel`,
+			{},
+		),
+
+	/** Explicitly target a branch for an accepted response when auto-queue was
+	 * ambiguous (the answer stands; this re-queues against a chosen branch). */
+	targetIntervention: (responseId: string, targetBranchId: string) =>
+		postJSON<InterventionSummary>(
+			`/api/guidance-responses/${responseId}/interventions`,
+			{ target_branch_id: targetBranchId },
+		),
+
+	/** Pause/resume/close a mediator session (mediation pause ≠ Run pause). */
+	setSessionMuted: (sessionId: string, muted: boolean, expectedVersion?: number) =>
+		patchJSON<MediationSession>(`/api/mediator-sessions/${sessionId}`, {
+			muted,
+			...(expectedVersion !== undefined
+				? { expected_version: expectedVersion }
+				: {}),
+		}),
 };

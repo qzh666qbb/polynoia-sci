@@ -17,6 +17,7 @@ import { ArchiveView } from "./components/views/ArchiveView";
 import { ContactsView } from "./components/views/ContactsView";
 import { CreateHubView } from "./components/views/CreateHubView";
 import { InboxView } from "./components/views/InboxView";
+import { LiteratureView } from "./components/views/LiteratureView";
 import { QualityPanel } from "./components/views/QualityPanel";
 import { type ConversationSummary, api } from "./lib/api";
 import { resolveMobileGate } from "./lib/connectionGate";
@@ -515,6 +516,9 @@ export function App() {
 		}
 		if (view === "archive") {
 			return <ArchiveView onOpenConv={openConvAndSwitchToChat} />;
+		}
+		if (view === "literature") {
+			return <LiteratureView />;
 		}
 		return (
 			<main className="flex-1 grid place-items-center text-[var(--color-fg-3)]">

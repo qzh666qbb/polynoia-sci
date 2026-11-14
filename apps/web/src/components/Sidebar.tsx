@@ -1,6 +1,7 @@
 import {
 	Archive,
 	BarChart3,
+	BookOpen,
 	ChevronDown,
 	ChevronLeft,
 	ChevronRight,
@@ -667,6 +668,15 @@ export function Sidebar({
 					</button>
 					<button
 						type="button"
+						onClick={() => setView("literature")}
+						title={t("literature", lang)}
+						aria-label={t("literature", lang)}
+						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
+					>
+						<BookOpen size={15} />
+					</button>
+					<button
+						type="button"
 						onClick={() => setView("archive")}
 						title={t("viewArchive", lang)}
 						aria-label={t("viewArchive", lang)}
@@ -854,6 +864,16 @@ export function Sidebar({
 							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
 						>
 							<BarChart3 size={15} />
+						</button>
+						{/* 文献库 — 科研文献管理入口。 */}
+						<button
+							type="button"
+							onClick={() => setView("literature")}
+							title={t("literature", lang)}
+							aria-label={t("literature", lang)}
+							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
+						>
+							<BookOpen size={15} />
 						</button>
 						{/* Archive entry — archived conversations leave the flat list; this
               is the only Layer-1 way back to them. */}

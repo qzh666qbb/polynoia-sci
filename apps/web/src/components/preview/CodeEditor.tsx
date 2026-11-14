@@ -122,7 +122,8 @@ export function CodeEditor({
 	// them in CodeMirror shows garbled bytes + saving would corrupt the file. They
 	// are preview-ONLY (read-only): no 源码 toggle, no save, and we skip the text
 	// read entirely (OfficePreview/WorkbookPreview fetch the bytes themselves).
-	const isBinary = kind === "word" || kind === "slides" || kind === "workbook";
+	const isBinary =
+		kind === "word" || kind === "slides" || kind === "workbook" || kind === "pdf";
 	const [preview, setPreview] = useState(() => docKind(path, "") !== "other");
 
 	const dirty = content !== null && content !== original;
@@ -134,7 +135,7 @@ export function CodeEditor({
 		// Binary docs: don't text-read (it returns garbled bytes); the binary
 		// previewers load the bytes themselves.
 		const k0 = docKind(path, "");
-		if (k0 === "workbook" || k0 === "word" || k0 === "slides") {
+		if (k0 === "workbook" || k0 === "word" || k0 === "slides" || k0 === "pdf") {
 			setContent("");
 			setOriginal("");
 			setLoading(false);
@@ -339,8 +340,8 @@ export function CodeEditor({
 			<footer className="flex items-center gap-3 px-3 py-1 border-t border-[var(--color-line)] bg-[var(--color-surface-2)] text-[10.5px] text-[var(--color-fg-3)] mono">
 				<span className="truncate flex-1">{path}</span>
 				<span>{extOf(path).toUpperCase() || "TEXT"}</span>
-				<span>{isWorkbook ? "BINARY" : "UTF-8"}</span>
-				{!isWorkbook && (
+				<span>{isBinary ? "BINARY" : "UTF-8"}</span>
+				{!isBinary && (
 					<span>
 						{(content ?? "").split("\n").length} {t("rows", lang)}
 					</span>

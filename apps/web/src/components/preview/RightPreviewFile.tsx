@@ -4,6 +4,7 @@
  *   - .md / .marp / .html → fetch UTF-8 text here, pass as `content`
  *   - .xlsx ("workbook")  → DocPreviewPane fetches its own bytes (WorkbookPreview),
  *     so we skip the text fetch (it would 415) and pass content=""
+ *   - .pdf                → same byte-based route (DocPreviewPane → PdfViewer)
  *   - .pptx ("slides")    → rendered INLINE here (PptxRender) with the right-rail's
  *     own layout rules (width-fit, 8px safe inset, vertical scroll). Bypasses
  *     OfficePreview's PptxView so this component owns the pptx layout fully.
@@ -41,11 +42,12 @@ export function RightPreviewFile({
 	const [error, setError] = useState<string | null>(null);
 
 	// Byte-based kinds — DocPreviewPane fetches their bytes itself (xlsx→Workbook,
-	// docx/pptx→Office). Recognizable by extension, so skip the text fetch (415).
-	// .pptx renders via the dedicated PptxRender below (width-fit, vertical scroll).
+	// docx→Office, pdf→PdfViewer). Recognizable by extension, so skip the text
+	// fetch (415). .pptx renders via the dedicated PptxRender below (width-fit,
+	// vertical scroll).
 	const _k = docKind(path, "");
 	const isSlides = _k === "slides";
-	const isBinary = _k === "workbook" || _k === "word";
+	const isBinary = _k === "workbook" || _k === "word" || _k === "pdf";
 	// Images render directly via <img> (desktop AND mobile) — never text-fetched,
 	// since the raw text endpoint 415s on binary image bytes. (Was mobile-only,
 	// so desktop image previews hit /files/raw → 415 → "无法预览".)
@@ -117,7 +119,8 @@ export function RightPreviewFile({
 		return <PptxRender workspaceId={workspaceId} path={path} />;
 	}
 	if (isBinary) {
-		// DocPreviewPane → WorkbookPreview fetches the .xlsx bytes itself.
+		// DocPreviewPane fetches the bytes itself (xlsx→Workbook, docx→Office,
+		// pdf→PdfViewer).
 		return <DocPreviewPane workspaceId={workspaceId} path={path} content="" />;
 	}
 	// Image preview — render the bytes directly via <img> (same-origin

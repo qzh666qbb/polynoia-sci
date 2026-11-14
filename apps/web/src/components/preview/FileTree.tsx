@@ -12,6 +12,7 @@ import {
 	FolderOpen,
 	GitCommitHorizontal,
 	Loader2,
+	MessagesSquare,
 	RefreshCw,
 	Server,
 	SquareTerminal,
@@ -55,6 +56,7 @@ export function FileTree({
 	const toggleTerminal = useStore((s) => s.toggleTerminal);
 	const terminalOpen = useStore((s) => s.terminalOpen);
 	const toggleServicesView = useStore((s) => s.toggleServicesView);
+	const toggleMediationView = useStore((s) => s.toggleMediationView);
 	const openCommits = useStore((s) => s.openCommitsTab);
 
 	const togglePath = useCallback((path: string) => {
@@ -186,6 +188,15 @@ export function FileTree({
 					aria-label={t("viewServices", lang)}
 				>
 					<Server size={11} />
+				</button>
+				<button
+					type="button"
+					onClick={toggleMediationView}
+					className="p-0.5 rounded transition-colors text-[var(--color-fg-3)] hover:text-[var(--color-fg)] hover:bg-[var(--color-line)]"
+					title={t("mediationPanel", lang)}
+					aria-label={t("mediationPanel", lang)}
+				>
+					<MessagesSquare size={11} />
 				</button>
 				<button
 					type="button"

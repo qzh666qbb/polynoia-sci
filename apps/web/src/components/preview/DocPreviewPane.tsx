@@ -3,6 +3,7 @@
  *   - Marp .md / .marp    → MarpPreview (slides; edit source in the code editor)
  *   - .xlsx               → WorkbookPreview (editable binary workbook)
  *   - .csv / .tsv         → SheetPreview (read-only table view)
+ *   - .pdf                → PdfViewer (pdf.js, byte-based, page navigation)
  *   - .html               → sandboxed iframe (static)
  *
  * Driven by props (path + current content) so it slots into CodeEditor's
@@ -37,6 +38,9 @@ const WorkbookPreview = lazy(() =>
 );
 const SourcePreview = lazy(() =>
 	import("./SourcePreview").then((m) => ({ default: m.SourcePreview })),
+);
+const PdfViewer = lazy(() =>
+	import("./PdfViewer").then((m) => ({ default: m.PdfViewer })),
 );
 
 function DocFallback() {
@@ -82,11 +86,13 @@ export type DocKind =
 	| "sheet"
 	| "word"
 	| "slides"
+	| "pdf"
 	| "code"
 	| "other";
 
 export function docKind(path: string, content: string): DocKind {
 	if (/\.html?$/i.test(path)) return "html";
+	if (/\.pdf$/i.test(path)) return "pdf";
 	if (/\.xlsx$/i.test(path)) return "workbook";
 	if (/\.(csv|tsv)$/i.test(path)) return "sheet";
 	if (/\.docx$/i.test(path)) return "word";
@@ -187,6 +193,20 @@ export function DocPreviewPane({
 	if (kind === "sheet") {
 		return <SheetPreview content={content} fileName={name} />;
 	}
+	if (kind === "pdf") {
+		return workspaceId ? (
+			<Suspense fallback={_DocFallback}>
+				<PdfViewer
+					src={assetUrl(
+						`/api/workspaces/${encodeURIComponent(workspaceId)}/files/blob?path=${encodeURIComponent(path)}`,
+					)}
+					fileName={name}
+				/>
+			</Suspense>
+		) : (
+			<Empty text={t("sourceNeedsWorkspace", lang)} />
+		);
+	}
 	if (kind === "word" || kind === "slides") {
 		return workspaceId ? (
 			<PreviewErrorBoundary
@@ -225,7 +245,7 @@ export function DocPreviewPane({
 	}
 	return (
 		<Empty
-			text={`「${path}」无可视化预览。支持 .md(文档)、Marp(.md 带 marp:true 或 .marp)、.xlsx(可编辑表格)、.csv/.tsv(只读表格)、.docx/.pptx(Office)、.html、源码(.py/.ts/.js/...)。`}
+			text={`「${path}」无可视化预览。支持 .md(文档)、Marp(.md 带 marp:true 或 .marp)、.pdf、.xlsx(可编辑表格)、.csv/.tsv(只读表格)、.docx/.pptx(Office)、.html、源码(.py/.ts/.js/...)。`}
 		/>
 	);
 }

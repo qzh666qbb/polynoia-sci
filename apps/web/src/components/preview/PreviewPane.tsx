@@ -13,6 +13,7 @@ import { t } from "../../lib/i18n";
 import { useStore } from "../../store";
 import { DiffReviewPane } from "./DiffReviewPane";
 import { FileTree } from "./FileTree";
+import { MediationPanel } from "./MediationPanel";
 import { RightPreviewFile } from "./RightPreviewFile";
 import { ServicesView } from "./ServicesView";
 import { TerminalTab } from "./TerminalTab";
@@ -28,6 +29,8 @@ export function PreviewPane() {
 	const terminalOpen = useStore((s) => s.terminalOpen);
 	const servicesView = useStore((s) => s.servicesView);
 	const toggleServicesView = useStore((s) => s.toggleServicesView);
+	const mediationView = useStore((s) => s.mediationView);
+	const toggleMediationView = useStore((s) => s.toggleMediationView);
 	// No 文件/预览 toggle anymore: clicking a file in the tree previews it
 	// directly (sets previewFile); a back arrow returns to the tree.
 	const openPreviewFile = useStore((s) => s.openPreviewFile);
@@ -199,6 +202,16 @@ export function PreviewPane() {
 					>
 						<ArrowLeft size={15} />
 					</button>
+				) : mediationView ? (
+					<button
+						type="button"
+						onClick={toggleMediationView}
+						title={t("returnToFileList", lang)}
+						aria-label={t("returnToFileList", lang)}
+						className="p-0.5 -ml-0.5 rounded hover:bg-[var(--color-line)] text-[var(--color-fg-2)] flex-shrink-0"
+					>
+						<ArrowLeft size={15} />
+					</button>
 				) : previewFile ? (
 					<button
 						type="button"
@@ -221,6 +234,8 @@ export function PreviewPane() {
 							t("codeReviewPendingChanges", lang)
 						) : servicesView ? (
 							t("runningServices", lang)
+						) : mediationView ? (
+							t("mediation", lang)
 						) : previewFile ? (
 							(previewFile.split("/").pop() ?? previewFile)
 						) : workspaceId ? (
@@ -253,7 +268,7 @@ export function PreviewPane() {
 						)}
 					</div>
 					<div className="text-[10px] font-mono text-[var(--color-fg-3)] truncate">
-						{servicesView
+						{servicesView || mediationView
 							? `conv · ${activeConvId?.slice(0, 8) ?? "—"}`
 							: previewFile && !reviewing
 								? previewFile
@@ -283,6 +298,8 @@ export function PreviewPane() {
 						<DiffReviewPane convId={activeConvId} />
 					) : servicesView && activeConvId ? (
 						<ServicesView convId={activeConvId} />
+					) : mediationView && activeConvId ? (
+						<MediationPanel convId={activeConvId} />
 					) : !workspaceId ? (
 						<div className="grid place-items-center h-full text-[12px] text-[var(--color-fg-3)]">
 							{t("noWorkspace", lang)}

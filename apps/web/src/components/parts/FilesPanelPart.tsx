@@ -6,12 +6,12 @@
  * Reuses FilePart's helpers (parseWorkspaceFileSrc / variantFor / formatBytes)
  * so the icon + preview/download routing stay identical to the single-file card.
  */
-import { Download, ExternalLink, Globe, PackageCheck } from "lucide-react";
+import { Download, ExternalLink, Globe, PackageCheck, ShieldCheck } from "lucide-react";
 import { api } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import { isMobile } from "../../lib/platform";
 import { assetUrl } from "../../lib/runtime-config";
-import type { FilesPayload, LinkItem } from "../../lib/types";
+import type { AIDisclosure, FilesPayload, LinkItem } from "../../lib/types";
 import { useStore } from "../../store";
 import { formatBytes, parseWorkspaceFileSrc, variantFor } from "./FilePart";
 import { Markdown } from "./TextPart";
@@ -175,6 +175,60 @@ function LinkRow({ link }: { link: LinkItem }) {
 	);
 }
 
+/** AI-generation disclosure footer (blueprint §9). Rendered only when the
+ * backend attached a disclosure record (default-on for manuscript documents).
+ * Shows the honest human-review status — never implies approval that wasn't
+ * recorded — plus scope / date / data-locality, so the deliverable carries a
+ * prominent, auditable AI-use statement. */
+function DisclosureFooter({ disc }: { disc: AIDisclosure }) {
+	const lang = useStore((s) => s.lang);
+	const review = disc.human_review ?? {};
+	const status = review.status ?? "unspecified";
+	const reviewMeta =
+		status === "approved"
+			? { label: t("aiReviewApproved", lang), color: "var(--color-green)" }
+			: status === "pending"
+				? { label: t("aiReviewPending", lang), color: "var(--color-amber)" }
+				: status === "rejected"
+					? { label: t("aiReviewRejected", lang), color: "var(--color-red)" }
+					: { label: t("aiReviewUnspecified", lang), color: "var(--color-fg-3)" };
+	return (
+		<div className="px-3.5 py-2.5 border-t border-[var(--color-line)] bg-[var(--color-surface-2)]/40">
+			<div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--color-fg-2)]">
+				<ShieldCheck size={13} className="text-[var(--color-accent)] flex-shrink-0" />
+				{t("aiDisclosure", lang)}
+				<span
+					className="ml-auto px-1.5 py-0.5 rounded-md text-[10px] font-medium whitespace-nowrap"
+					style={{
+						color: reviewMeta.color,
+						background: `color-mix(in oklab, ${reviewMeta.color} 14%, transparent)`,
+					}}
+					title={review.note || undefined}
+				>
+					{t("aiHumanReview", lang)}: {reviewMeta.label}
+					{review.ref ? ` · ${review.ref}` : ""}
+				</span>
+			</div>
+			<div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] text-[var(--color-fg-3)]">
+				{disc.scope && (
+					<span>
+						{t("aiDisclosureScope", lang)}: {disc.scope}
+					</span>
+				)}
+				{disc.generated_at && (
+					<span>
+						{t("aiGeneratedAt", lang)}: {disc.generated_at}
+					</span>
+				)}
+				{disc.data_local !== false && <span>{t("aiDataLocal", lang)}</span>}
+			</div>
+			<div className="mt-1 text-[10px] text-[var(--color-fg-3)] italic">
+				{t("aiDisclosureHint", lang)}
+			</div>
+		</div>
+	);
+}
+
 export function FilesPanelPart({ payload }: { payload: FilesPayload }) {
 	const lang = useStore((s) => s.lang);
 	const { message, files, links } = payload;
@@ -221,6 +275,8 @@ export function FilesPanelPart({ payload }: { payload: FilesPayload }) {
 					))}
 				</div>
 			)}
+
+			{payload.ai_disclosure && <DisclosureFooter disc={payload.ai_disclosure} />}
 		</div>
 	);
 }

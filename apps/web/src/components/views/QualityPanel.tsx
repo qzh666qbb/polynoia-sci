@@ -12,7 +12,7 @@
  *
  * Opened from the sidebar header (BarChart3) via store view="quality".
  */
-import { ArrowLeft, BarChart3, FlaskConical, RefreshCw } from "lucide-react";
+import { ArrowLeft, BarChart3, BookOpen, FlaskConical, RefreshCw, Terminal } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { t } from "../../lib/i18n";
@@ -57,6 +57,33 @@ function QualityCardsSkeleton() {
 
 type QualityAgent = Awaited<ReturnType<typeof api.quality>>["agents"][number];
 type BenchRun = Awaited<ReturnType<typeof api.benchmarkRuns>>["runs"][number];
+type WritingQuality = Awaited<ReturnType<typeof api.writingQuality>>;
+type WritingGroup = WritingQuality["groups"][number];
+
+/** Honest caliber label for the alignment method (blueprint §7 red line: an
+ *  uncalibrated lexical proxy must never look like a judged score). */
+function methodLabel(methods: string[], lang: "zh" | "en"): string {
+	if (!methods.length) return "—";
+	return methods
+		.map((m) =>
+			m === "gold-label"
+				? lang === "zh"
+					? "人工金标签"
+					: "human gold"
+				: m === "llm-judge"
+					? lang === "zh"
+						? "LLM 评审"
+						: "LLM judge"
+					: m === "lexical-proxy"
+						? t("lexicalProxyWarning", lang)
+						: m,
+		)
+		.join(" / ");
+}
+
+function pct(v: number | null): string {
+	return v != null ? `${Math.round(v * 100)}%` : "—";
+}
 
 function scoreColor(score: number): string {
 	if (score >= 75) return "var(--color-green)";
@@ -110,6 +137,212 @@ const STATUS_LABEL: Record<string, string> = {
 	timeout: "超时",
 };
 
+/** Writing-quality section (blueprint §7 / P1-D): the four writing metrics
+ *  merged into the SAME panel, grouped by version / variant with the alignment
+ *  method shown so an uncalibrated proxy is never mistaken for a judged score. */
+function WritingSection({
+	writing,
+	state,
+	lang,
+	onReload,
+}: {
+	writing: WritingQuality | null;
+	state: "loading" | "error" | "ready";
+	lang: "zh" | "en";
+	onReload: () => void;
+}) {
+	const overall = writing?.overall;
+	return (
+		<div>
+			<div className="flex items-center gap-2 mb-2">
+				<BookOpen size={14} className="text-[var(--color-fg-3)]" />
+				<h3 className="text-[12.5px] font-semibold text-[var(--color-fg)]">
+					{t("writingQuality", lang)}
+				</h3>
+				<span
+					data-testid="writing-quality-devtool"
+					className="inline-flex items-center gap-1 rounded border border-[var(--color-line)] bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[9.5px] text-[var(--color-fg-3)]"
+					title={t("devToolHint", lang)}
+				>
+					<Terminal size={9} />
+					{t("devToolBadge", lang)}
+				</span>
+				<span className="text-[10.5px] text-[var(--color-fg-3)]">
+					{t("writingQualityHint", lang)}
+				</span>
+			</div>
+			{state === "loading" ? (
+				<div className="rounded-lg border border-[var(--color-line)] overflow-hidden p-3 space-y-2">
+					{SKELETON_KEYS.slice(0, 3).map((k) => (
+						<Skeleton key={k} w="100%" h={14} />
+					))}
+				</div>
+			) : state === "error" ? (
+				<div className="px-3 py-2 text-[11.5px] rounded bg-[var(--color-red-soft)] text-[var(--color-red)] border border-[var(--color-red)]/30 flex items-center gap-3">
+					<span className="flex-1">{t("loadFailed", lang)}</span>
+					<button
+						type="button"
+						onClick={onReload}
+						className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--color-red)]/40 hover:bg-[var(--color-red)]/10"
+					>
+						<RefreshCw size={11} />
+						{t("retryButton", lang)}
+					</button>
+				</div>
+			) : !writing || writing.total_runs === 0 ? (
+				<div className="text-[11.5px] text-[var(--color-fg-3)] border border-dashed border-[var(--color-line)] rounded-lg px-4 py-5 whitespace-pre-line">
+					{t("noWritingQualityHint", lang)}
+				</div>
+			) : (
+				<div className="space-y-3">
+					{/* overall roll-up */}
+					{overall && (
+						<div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-3.5">
+							<div className="flex items-baseline justify-between mb-2.5">
+								<span className="text-[11px] text-[var(--color-fg-3)]">
+									{t("writingComposite", lang)} · {overall.n_runs}{" "}
+									{t("writingRunsCount", lang)}
+								</span>
+								<span
+									className="text-[18px] font-bold leading-none"
+									style={{
+										color:
+											overall.composite != null
+												? scoreColor(overall.composite * 100)
+												: "var(--color-fg-4)",
+									}}
+								>
+									{pct(overall.composite)}
+								</span>
+							</div>
+							<div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
+								<Metric
+									label={t("citationTruthRate", lang)}
+									display={pct(overall.metrics.citation_truth_rate)}
+									value={overall.metrics.citation_truth_rate}
+									color={
+										overall.metrics.citation_truth_rate != null
+											? scoreColor(overall.metrics.citation_truth_rate * 100)
+											: undefined
+									}
+								/>
+								<Metric
+									label={t("claimEvidenceAlignment", lang)}
+									display={pct(overall.metrics.claim_evidence_alignment)}
+									value={overall.metrics.claim_evidence_alignment}
+									color={
+										overall.metrics.claim_evidence_alignment != null
+											? scoreColor(overall.metrics.claim_evidence_alignment * 100)
+											: undefined
+									}
+								/>
+								<Metric
+									label={t("consistencyPassRate", lang)}
+									display={pct(overall.metrics.consistency_pass)}
+									value={overall.metrics.consistency_pass}
+									color={
+										overall.metrics.consistency_pass != null
+											? scoreColor(overall.metrics.consistency_pass * 100)
+											: undefined
+									}
+								/>
+								<Metric
+									label={t("reviewConvergenceRounds", lang)}
+									display={
+										overall.avg_review_rounds != null
+											? `${overall.avg_review_rounds}`
+											: "—"
+									}
+									value={
+										overall.avg_review_rounds != null
+											? Math.max(0, 1 - overall.avg_review_rounds / 10)
+											: null
+									}
+								/>
+							</div>
+						</div>
+					)}
+					{/* per version/variant groups */}
+					<div className="rounded-lg border border-[var(--color-line)] overflow-hidden">
+						<table className="w-full text-[11.5px]">
+							<thead>
+								<tr className="bg-[var(--color-surface-2)] text-[var(--color-fg-3)] text-left">
+									<th className="px-3 py-1.5 font-medium">{t("evalSet", lang)}</th>
+									<th className="px-3 py-1.5 font-medium">
+										{t("versionVariant", lang)}
+									</th>
+									<th className="px-3 py-1.5 font-medium">
+										{t("citationTruthRate", lang)}
+									</th>
+									<th className="px-3 py-1.5 font-medium">
+										{t("claimEvidenceAlignment", lang)}
+									</th>
+									<th className="px-3 py-1.5 font-medium">
+										{t("consistencyPassRate", lang)}
+									</th>
+									<th className="px-3 py-1.5 font-medium">
+										{t("reviewConvergenceRounds", lang)}
+									</th>
+									<th className="px-3 py-1.5 font-medium">{t("score", lang)}</th>
+								</tr>
+							</thead>
+							<tbody>
+								{writing.groups.map((g: WritingGroup) => (
+									<tr
+										key={`${g.set_id}/${g.version}/${g.variant}`}
+										className="border-t border-[var(--color-line)]/60 align-top"
+									>
+										<td className="px-3 py-1.5 text-[var(--color-fg)]">
+											<div>{g.set_id}</div>
+											<div className="text-[10px] text-[var(--color-fg-3)]">
+												{g.discipline} · {g.n_passed}/{g.n_runs} {t("passed", lang)}
+											</div>
+										</td>
+										<td className="px-3 py-1.5 font-mono text-[10.5px] text-[var(--color-fg-2)]">
+											v{g.version} / {g.variant}
+										</td>
+										<td className="px-3 py-1.5 font-mono">
+											{pct(g.metrics.citation_truth_rate)}
+										</td>
+										<td className="px-3 py-1.5">
+											<div className="font-mono">
+												{pct(g.metrics.claim_evidence_alignment)}
+											</div>
+											<div
+												className="text-[9.5px] text-[var(--color-fg-3)]"
+												title={t("alignmentMethod", lang)}
+											>
+												{methodLabel(g.alignment_methods, lang)}
+											</div>
+										</td>
+										<td className="px-3 py-1.5 font-mono">
+											{pct(g.metrics.consistency_pass)}
+										</td>
+										<td className="px-3 py-1.5 font-mono">
+											{g.avg_review_rounds != null ? g.avg_review_rounds : "—"}
+										</td>
+										<td
+											className="px-3 py-1.5 font-mono font-medium"
+											style={{
+												color:
+													g.composite != null
+														? scoreColor(g.composite * 100)
+														: "var(--color-fg-4)",
+											}}
+										>
+											{pct(g.composite)}
+										</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				</div>
+			)}
+		</div>
+	);
+}
+
 export function QualityPanel() {
 	const setView = useStore((s) => s.setView);
 	const agents = useStore((s) => s.agents);
@@ -125,6 +358,12 @@ export function QualityPanel() {
 	);
 	const [qErr, setQErr] = useState("");
 	const [rState, setRState] = useState<"loading" | "error" | "ready">(
+		"loading",
+	);
+	// Writing-quality section (blueprint §7 / P1-D) — its own loader so a slow
+	// or failed writing fetch never gates the agent cards / benchmark table.
+	const [writing, setWriting] = useState<WritingQuality | null>(null);
+	const [wState, setWState] = useState<"loading" | "error" | "ready">(
 		"loading",
 	);
 
@@ -150,11 +389,23 @@ export function QualityPanel() {
 			setRState("error");
 		}
 	}, []);
+	const loadWriting = useCallback(async () => {
+		setWState("loading");
+		try {
+			const w = await api.writingQuality();
+			setWriting(w);
+			setWState("ready");
+		} catch {
+			setWState("error");
+		}
+	}, []);
 	const load = useCallback(() => {
 		void loadQuality();
 		void loadRuns();
-	}, [loadQuality, loadRuns]);
-	const loading = qState === "loading" || rState === "loading";
+		void loadWriting();
+	}, [loadQuality, loadRuns, loadWriting]);
+	const loading =
+		qState === "loading" || rState === "loading" || wState === "loading";
 	useEffect(() => {
 		load();
 	}, [load]);
@@ -305,6 +556,14 @@ export function QualityPanel() {
 					</div>
 				)}
 
+				{/* ── writing quality (blueprint §7 / P1-D) ── */}
+				<WritingSection
+					writing={writing}
+					state={wState}
+					lang={lang}
+					onReload={() => void loadWriting()}
+				/>
+
 				{/* ── benchmark runs ── */}
 				<div>
 					<div className="flex items-center gap-2 mb-2">
@@ -312,6 +571,14 @@ export function QualityPanel() {
 						<h3 className="text-[12.5px] font-semibold text-[var(--color-fg)]">
 							{t("benchmarkRunHistory", lang)}
 						</h3>
+						<span
+							data-testid="benchmark-devtool"
+							className="inline-flex items-center gap-1 rounded border border-[var(--color-line)] bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[9.5px] text-[var(--color-fg-3)]"
+							title={t("devToolHint", lang)}
+						>
+							<Terminal size={9} />
+							{t("devToolBadge", lang)}
+						</span>
 						<span className="text-[10.5px] text-[var(--color-fg-3)]">
 							scripts/testkit/run_benchmark.py --case &lt;key&gt; --model
 							&lt;provider/model&gt;

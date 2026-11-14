@@ -7,7 +7,7 @@
  *   - 全局 store 增量更新 workspaces 列表
  *   - 切到该 workspace + 自动跳进 main conv
  */
-import { FolderPlus, Pencil, Trash2, Users, X } from "lucide-react";
+import { FlaskConical, FolderPlus, Pencil, Trash2, Users, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { t } from "../lib/i18n";
@@ -73,6 +73,11 @@ export function NewProjectModal({
 	);
 	const [submitting, setSubmitting] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
+	// Create-mode template: blank (pick members) vs research (one-click team).
+	const [template, setTemplate] = useState<"blank" | "research">("blank");
+	const [adapter, setAdapter] = useState("opencoder");
+	const [model, setModel] = useState("opencode/deepseek-v4-flash-free");
+	const isResearch = !isEdit && template === "research";
 
 	// Only user-created / adapter-backed contacts can be project members.
 	const pickable: Agent[] = agents.filter((a) => {
@@ -99,7 +104,9 @@ export function NewProjectModal({
 		!submitting &&
 		(isMemberEdit
 			? selected.size >= 1
-			: name.trim().length > 0 && selected.size >= 1);
+			: isResearch
+				? !!adapter && model.trim().length > 0
+				: name.trim().length > 0 && selected.size >= 1);
 
 	const submit = async () => {
 		if (!canSubmit) return;
@@ -120,6 +127,30 @@ export function NewProjectModal({
 				);
 				await onSaved?.();
 				onClose();
+				return;
+			}
+			if (isResearch) {
+				const result = await api.createResearchWorkspace({
+					name: name.trim() || undefined,
+					adapter_id: adapter,
+					model: model.trim(),
+				});
+				// The template hires 5 new contacts — refresh the roster so the
+				// team shows up in the sidebar before we jump into the brief conv.
+				try {
+					useStore.setState({ agents: await api.agents() });
+				} catch {
+					// ignore
+				}
+				onCreated(
+					result.workspace.id,
+					result.conv_id,
+					result.workspace.members ?? [
+						"you",
+						...result.contacts.map((c) => c.id),
+					],
+					result.workspace.name,
+				);
 				return;
 			}
 			const result = await api.createWorkspace({
@@ -177,18 +208,62 @@ export function NewProjectModal({
 				</header>
 
 				<div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+					{!isEdit && !isMemberEdit && (
+						<Field label={t("templateLabel", lang)}>
+							<div className="grid grid-cols-2 gap-2">
+								<button
+									type="button"
+									onClick={() => setTemplate("blank")}
+									className={`text-left rounded-lg border p-2.5 transition ${
+										template === "blank"
+											? "border-[var(--color-accent)] bg-[var(--color-accent-soft)]/40"
+											: "border-[var(--color-line)] hover:bg-[var(--color-surface-2)]"
+									}`}
+								>
+									<div className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--color-fg)]">
+										<FolderPlus size={13} />
+										{t("templateBlank", lang)}
+									</div>
+									<div className="text-[10.5px] text-[var(--color-fg-3)] mt-1 leading-snug">
+										{t("templateBlankDesc", lang)}
+									</div>
+								</button>
+								<button
+									type="button"
+									onClick={() => setTemplate("research")}
+									className={`text-left rounded-lg border p-2.5 transition ${
+										template === "research"
+											? "border-[var(--color-accent)] bg-[var(--color-accent-soft)]/40"
+											: "border-[var(--color-line)] hover:bg-[var(--color-surface-2)]"
+									}`}
+								>
+									<div className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--color-fg)]">
+										<FlaskConical size={13} />
+										{t("templateResearch", lang)}
+									</div>
+									<div className="text-[10.5px] text-[var(--color-fg-3)] mt-1 leading-snug">
+										{t("templateResearchDesc", lang)}
+									</div>
+								</button>
+							</div>
+						</Field>
+					)}
 					{!isMemberEdit && (
+						<Field label="项目名" required={!isResearch}>
+							<input
+								autoFocus
+								type="text"
+								value={name}
+								onChange={(e) => setName(e.target.value)}
+								placeholder={
+									isResearch ? "科研工作区" : t("projectNameHint", lang)
+								}
+								className="w-full text-[13px] px-3 py-2 rounded border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[var(--color-fg)] placeholder:text-[var(--color-fg-3)] outline-none focus:border-[var(--color-accent)]"
+							/>
+						</Field>
+					)}
+					{!isMemberEdit && !isResearch && (
 						<>
-							<Field label="项目名" required>
-								<input
-									autoFocus
-									type="text"
-									value={name}
-									onChange={(e) => setName(e.target.value)}
-									placeholder={t("projectNameHint", lang)}
-									className="w-full text-[13px] px-3 py-2 rounded border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[var(--color-fg)] placeholder:text-[var(--color-fg-3)] outline-none focus:border-[var(--color-accent)]"
-								/>
-							</Field>
 							<Field label="简介(可选)">
 								<input
 									type="text"
@@ -216,7 +291,34 @@ export function NewProjectModal({
 							)}
 						</>
 					)}
-					{!isMemberEdit && (
+					{isResearch && (
+						<>
+							<Field label={t("researchAdapter", lang)} required>
+								<select
+									value={adapter}
+									onChange={(e) => setAdapter(e.target.value)}
+									className="w-full text-[13px] px-3 py-2 rounded border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)]"
+								>
+									<option value="claudeCode">Claude Code</option>
+									<option value="opencoder">OpenCode</option>
+									<option value="codex">Codex</option>
+								</select>
+							</Field>
+							<Field label={t("researchModel", lang)} required>
+								<input
+									type="text"
+									value={model}
+									onChange={(e) => setModel(e.target.value)}
+									spellCheck={false}
+									className="w-full text-[12.5px] font-mono px-3 py-2 rounded border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[var(--color-fg)] placeholder:text-[var(--color-fg-3)] outline-none focus:border-[var(--color-accent)]"
+								/>
+								<div className="text-[10.5px] text-[var(--color-fg-3)] mt-1.5 leading-relaxed">
+									{t("researchTemplateHint", lang)}
+								</div>
+							</Field>
+						</>
+					)}
+					{!isMemberEdit && !isResearch && (
 						<Field label={t("projectColor", lang)}>
 							<div className="flex gap-1.5">
 								{COLOR_OPTIONS.map((c) => (
@@ -236,7 +338,7 @@ export function NewProjectModal({
 							</div>
 						</Field>
 					)}
-					{(isEdit || !isMemberEdit) && (
+					{(isEdit || !isMemberEdit) && !isResearch && (
 						<Field
 							label={
 								<>
@@ -324,7 +426,9 @@ export function NewProjectModal({
 								: t("creating", lang)
 							: isEdit
 								? t("save", lang)
-								: t("createProject", lang)}
+								: isResearch
+									? t("createResearch", lang)
+									: t("createProject", lang)}
 					</button>
 				</div>
 			</div>

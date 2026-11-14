@@ -258,6 +258,27 @@ export type LinkItem = {
 	note?: string | null;
 };
 
+/** The human-approval gate reference recorded on an AI disclosure. The product
+ * records/renders it; `unspecified` means no approval was recorded at delivery. */
+export type HumanReviewStamp = {
+	status?: "approved" | "pending" | "rejected" | "unspecified";
+	ref?: string | null;
+	note?: string | null;
+};
+
+/** AI-generation disclosure attached to a deliverable panel (blueprint §9).
+ * Default-on for manuscript documents; persisted in the message → auditable. */
+export type AIDisclosure = {
+	schema_version?: string;
+	scope?: string;
+	generated_by?: string;
+	generated_at?: string;
+	data_local?: boolean;
+	human_review?: HumanReviewStamp | null;
+	note?: string | null;
+	opt_out?: boolean;
+};
+
 /** A panel bundling deliverables an agent presented in ONE `present` call —
  * sandbox files and/or external links. One-line `message` + entry list. */
 export type FilesPayload = {
@@ -265,6 +286,7 @@ export type FilesPayload = {
 	message?: string | null;
 	files: FilesPanelItem[];
 	links?: LinkItem[] | null;
+	ai_disclosure?: AIDisclosure | null;
 };
 
 /** A turn/conversation-level failure, persisted so it 回显 survives a refresh.
@@ -441,4 +463,280 @@ export type Workspace = {
 	color: string;
 	role: "Owner" | "Maintainer" | "Contributor";
 	members?: ULID[];
+};
+
+/** One paper in the literature library — mirrors backend `Literature`. */
+export type LiteratureStatus =
+	| "unread"
+	| "reading"
+	| "read"
+	| "included"
+	| "excluded";
+
+export type Literature = {
+	id: ULID;
+	workspace_id: ULID | null;
+	title: string;
+	authors: string[];
+	year: number | null;
+	venue: string | null;
+	doi: string | null;
+	url: string | null;
+	abstract: string | null;
+	tags: string[];
+	notes: string;
+	status: LiteratureStatus;
+	pdf_path: string | null;
+	text_path: string | null;
+	created_at: string;
+	updated_at: string;
+};
+
+/** RAG embedding config view — mirrors backend `_config_view` (key is write-only). */
+export type EmbeddingConfigView = {
+	mode: "local" | "api";
+	local_model: string;
+	api_base_url: string;
+	api_model: string;
+	has_api_key: boolean;
+	local_available: boolean;
+	models: { id: string; label: string; dim: number }[];
+};
+
+export type IndexJobState = "idle" | "running" | "done" | "error";
+
+export type IndexStatus = {
+	total_chunks: number;
+	embedded_chunks: number;
+	meta: {
+		model_id: string;
+		mode: string;
+		dim: number;
+		built_at: string;
+	} | null;
+	stale: boolean;
+	job: {
+		state: IndexJobState;
+		done: number;
+		total: number;
+		error: string | null;
+	};
+	local_available: boolean;
+	config_model_id: string;
+};
+
+/** One cosine hit from /api/research/search, joined with paper metadata. */
+export type LiteratureSearchHit = {
+	score: number;
+	chunk_id: string;
+	literature_id: string;
+	title: string;
+	authors: string[];
+	year: number | null;
+	page: number | null;
+	chunk_index: number;
+	content: string;
+};
+
+// ── U8 mediation panel (§20.4, §21.2/21.4/21.5) ──────────────────────
+// Mirrors the server projections in polynoia/mediation/{inspector,guidance,
+// intervention,checkpoint}.py. 已回答 (answered) ≠ 已应用 (applied): answering a
+// checkpoint only QUEUES an Intervention; applied flips once the worker receives
+// it (injected/acknowledged). The receipt chain is queued → injected → acknowledged.
+
+export type MediatorMode = "off" | "shadow" | "observe" | "assist" | "voice";
+export type MediatorSessionStatus = "active" | "paused" | "degraded" | "closed";
+
+export type MediationSession = {
+	id: string;
+	conv_id: string;
+	root_run_lineage_id: string;
+	active_run_id: string | null;
+	principal_id: string;
+	mode: MediatorMode;
+	status: MediatorSessionStatus;
+	muted: boolean;
+	trace_cursor: number;
+	dialogue_cursor: number;
+	policy_evaluation_id: string | null;
+	deletion_epoch_snapshot_id: string | null;
+	version: number;
+	started_at: string;
+	paused_at: string | null;
+	closed_at: string | null;
+};
+
+export type CheckpointStatus =
+	| "detected"
+	| "presented"
+	| "answered"
+	| "dismissed"
+	| "expired"
+	| "canceled"
+	| "suppressed";
+
+export type CheckpointDetail = {
+	id: string;
+	session_id: string;
+	run_id: string;
+	branch_id: string | null;
+	target_turn_id: string | null;
+	evidence_bundle_id: string | null;
+	trigger_kind: string;
+	trigger_signature: string;
+	severity: string;
+	score: number;
+	rationale_codes: string[];
+	status: CheckpointStatus;
+	suppression_reason: string | null;
+	created_at: string;
+};
+
+/** One mutually-exclusive choice in a GuidanceRequest (server `_opt`). */
+export type GuidanceOption = {
+	id: string;
+	label: string;
+	description: string;
+};
+
+export type GuidanceRequest = {
+	id: string;
+	title: string;
+	situation_summary: string;
+	question: string;
+	response_kind: "single" | "multi" | "free_text" | "confirm";
+	options: GuidanceOption[];
+	recommended_option: string | null;
+	consequence_summary: string;
+	required: boolean;
+	expires_at: string | null;
+};
+
+export type CheckpointWait = {
+	id: string;
+	status: string;
+	wait_kind: string;
+};
+
+export type InterventionStatus =
+	| "proposed"
+	| "authorized"
+	| "queued"
+	| "injected"
+	| "acknowledged"
+	| "expired"
+	| "canceled"
+	| "failed";
+
+export type InterventionSummary = {
+	id: string;
+	response_id: string;
+	checkpoint_id: string;
+	conv_id: string;
+	run_id: string;
+	branch_id: string;
+	agent_id: string;
+	turn_id: string | null;
+	injection_mode: string;
+	status: InterventionStatus;
+	/** True only for injected/acknowledged — the worker actually received it. */
+	applied: boolean;
+	failure_reason: string | null;
+	guidance_hash: string;
+	expected_runtime_version: number;
+	expected_lease_epoch: number | null;
+	queued_at: string;
+	injected_at: string | null;
+	acknowledged_at: string | null;
+	expires_at: string | null;
+};
+
+export type CheckpointCard = {
+	checkpoint: CheckpointDetail;
+	request: GuidanceRequest | null;
+	wait: CheckpointWait | null;
+	status: CheckpointStatus;
+	answered: boolean;
+	applied: boolean;
+	/** "applied" | "answered" | the checkpoint status — the receipt label. */
+	receipt: string;
+	interventions: InterventionSummary[];
+};
+
+export type MediatorUtterance = {
+	id: string;
+	session_id: string;
+	principal_id: string;
+	kind: string;
+	user_utterance_id: string | null;
+	evidence_bundle_id: string | null;
+	content: string;
+	release_action: string;
+	confidence: number;
+	model_id: string | null;
+	prompt_hash: string | null;
+	latency_ms: number | null;
+	created_at: string;
+};
+
+/** GET /api/conversations/{conv}/mediation — one conv's whole mediation picture.
+ * The server resolves the latest Run and ensures an assist session; an empty
+ * picture (run_id/session null) means no Run yet or mediation disabled. */
+export type MediationPicture = {
+	conv_id: string;
+	run_id: string | null;
+	session: MediationSession | null;
+	mediation_enabled: boolean;
+	observe_enabled: boolean;
+	checkpoints: CheckpointCard[];
+	interventions: InterventionSummary[];
+	utterances: MediatorUtterance[];
+};
+
+/** POST /api/interaction-checkpoints/{id}/responses. applied is always false
+ * here — responding queues an Intervention, it never applies guidance (§16.3). */
+export type RespondCheckpointResult = {
+	checkpoint_id: string;
+	request_id: string;
+	response_id: string;
+	status: string;
+	response: Record<string, unknown>;
+	wait_id: string | null;
+	answered: boolean;
+	applied: boolean;
+	already_responded: boolean;
+	receipt: string;
+	intervention_id: string | null;
+	injection_mode: string | null;
+};
+
+/** POST /api/interaction-checkpoints/{id}/dismiss|snooze. */
+export type ResolveCheckpointResult = {
+	checkpoint_id: string;
+	status: string;
+	wait_id: string | null;
+	already_resolved: boolean;
+	applied: boolean;
+};
+
+/** POST /api/mediator-sessions/{id}/utterances — one progress Q&A turn. content
+ * is null when the session is shadow or the ReleaseGate denied the answer. */
+export type AskMediatorResult = {
+	accepted: boolean;
+	utterance_id: string;
+	session_id: string;
+	run_id: string;
+	evidence_bundle_id: string | null;
+	trace_cursor: number;
+	status: string;
+	release_action: string;
+	released: boolean;
+	content: string | null;
+	confidence: number;
+	coverage: number;
+	unsupported: number;
+	model_id: string | null;
+	live_llm: boolean;
+	fallback_reason: string | null;
+	already_answered: boolean;
 };
