@@ -191,6 +191,91 @@ class Conversation(BaseModel):
         return v.isoformat() + "Z" if v.tzinfo is None else v.isoformat()
 
 
+# ── Literature(科研文献) ──────────────────────────────────────
+class Literature(BaseModel):
+    """One paper/reference in a workspace literature library (None ws = global)."""
+
+    id: ULID = Field(default_factory=new_ulid)
+    workspace_id: ULID | None = None
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    venue: str | None = None
+    doi: str | None = None
+    url: str | None = None
+    abstract: str | None = None
+    tags: list[str] = []
+    notes: str = ""
+    status: Literal["unread", "reading", "read", "included", "excluded"] = "unread"
+    pdf_path: str | None = None
+    text_path: str | None = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+    @field_serializer("created_at", "updated_at", when_used="json")
+    def _ser_utc(self, v: datetime | None) -> str | None:
+        if v is None:
+            return None
+        return v.isoformat() + "Z" if v.tzinfo is None else v.isoformat()
+
+
+class LiteratureChunk(BaseModel):
+    """A retrieval passage of a literature item. ``embedding`` is a float32
+    BLOB (None until indexed) and is never serialized to API clients."""
+
+    id: ULID = Field(default_factory=new_ulid)
+    literature_id: ULID
+    chunk_index: int
+    page: int | None = None
+    content: str
+    embedding: bytes | None = Field(default=None, exclude=True)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+    @field_serializer("created_at", when_used="json")
+    def _ser_utc(self, v: datetime | None) -> str | None:
+        if v is None:
+            return None
+        return v.isoformat() + "Z" if v.tzinfo is None else v.isoformat()
+
+
+# ── VenueTemplate(刊物模版库) ────────────────────────────────
+class VenueTemplate(BaseModel):
+    """A venue/journal/school writing template in the template library.
+
+    ``profile_json`` is the structured profile (02 §2.4 eight blocks: skeleton /
+    hard limits / citation system / required sections / render assets / review
+    deltas / extraction metadata). The authoritative ``profile.md`` and the
+    original template files live on disk (profile_path / source_files); the DB
+    row is an index. workspace_id=None marks the user-level GLOBAL library
+    (cross-project reuse, 02 §2.6). ``embedding`` is a float32 BLOB over the
+    venue name+aliases for semantic fallback matching (None until confirmed +
+    indexed) and is never serialized to API clients.
+    """
+
+    id: ULID = Field(default_factory=new_ulid)
+    workspace_id: ULID | None = None
+    venue_name: str
+    aliases: list[str] = []
+    publisher: str | None = None
+    issn: str | None = None
+    template_type: Literal["latex", "docx", "pdf-guideline", "sample-paper", "csl"] = "pdf-guideline"
+    year_edition: str | None = None
+    profile_json: dict = Field(default_factory=dict)
+    profile_path: str | None = None
+    source_files: list[str] = Field(default_factory=list)
+    embedding: bytes | None = Field(default=None, exclude=True)
+    version: int = 1
+    status: Literal["draft", "confirmed", "archived"] = "draft"
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+    @field_serializer("created_at", "updated_at", when_used="json")
+    def _ser_utc(self, v: datetime | None) -> str | None:
+        if v is None:
+            return None
+        return v.isoformat() + "Z" if v.tzinfo is None else v.isoformat()
+
+
 # ── Pin(长期上下文) ──────────────────────────────────────────
 class Pin(BaseModel):
     """Long-term context pinned in a conversation (PRD doc / brand color / target user / ...)."""

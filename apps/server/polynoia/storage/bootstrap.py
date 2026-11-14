@@ -28,24 +28,22 @@ from polynoia.storage.repo import (
     upsert_workspace,
 )
 
-# Per-column SQLite patches for tables that pre-date a newer model. Each entry
-# is (table, column, full `ADD COLUMN` SQL). Idempotent: each column is
-# detected via PRAGMA table_info, applied only if missing. Keeps dev DBs
-# upgradeable without a real migration framework while the app is pre-1.0.
 # Drop-column patches. Each entry is (table, column); applied only if the
-# column still exists. Used when a refactor un-maps a column from the ORM and
-# the live dev DB needs to forget it too — otherwise the NOT NULL constraint
-# bites every subsequent INSERT (member_tool_roles was the original case).
+# column still exists. Kept deliberately: when a refactor un-maps a NOT NULL
+# column from the ORM, a stale dev DB keeps the column and its constraint, so
+# every subsequent INSERT fails (the ORM no longer supplies a value). Dropping
+# the single obsolete column restores INSERT correctness; it preserves all rows
+# and every other column, so it is not a data-loss migration. SQLite ≥ 3.35.
 _DROP_COLUMNS: list[tuple[str, str]] = [
     ("conversations", "member_tool_roles"),
     ("workspaces", "member_tool_roles"),
 ]
 
-# Tables removed from the runtime model. Drop them once on startup so upgraded
-# SQLite databases do not retain stale, ever-growing compatibility storage.
-_DROP_TABLES: tuple[str, ...] = ("turn_events",)
 
-
+# Per-column SQLite patches for tables that pre-date a newer model. Each entry
+# is (table, column, full `ADD COLUMN` SQL). Idempotent: each column is
+# detected via PRAGMA table_info, applied only if missing. Keeps dev DBs
+# upgradeable without a real migration framework while the app is pre-1.0.
 _SCHEMA_PATCHES: list[tuple[str, str, str]] = [
     (
         "conversations",
@@ -139,6 +137,11 @@ _SCHEMA_PATCHES: list[tuple[str, str, str]] = [
         "status_changed_at",
         "ALTER TABLE conv_memory ADD COLUMN status_changed_at DATETIME",
     ),
+    (
+        "runtime_runs",
+        "resume_requested_at",
+        "ALTER TABLE runtime_runs ADD COLUMN resume_requested_at DATETIME",
+    ),
 ]
 
 
@@ -216,14 +219,6 @@ async def _apply_column_drops() -> None:
                 await conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
 
 
-async def _apply_table_drops() -> None:
-    """Remove tables that no longer belong to the Polynoia data model."""
-
-    async with engine.begin() as conn:
-        for table in _DROP_TABLES:
-            await conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
-
-
 async def _reset_stuck_resolving() -> None:
     """A server crash mid-resolve can leave a conflict in 'resolving' (status is
     flipped before conclude_merge finishes). conclude/probe both self-abort the
@@ -291,8 +286,6 @@ async def bootstrap_db() -> None:
     await _normalize_legacy_memory_kinds()
     # Step 1b.1: drop columns the model has un-mapped (else NOT NULL bites INSERTs).
     await _apply_column_drops()
-    # Step 1b.2: remove obsolete compatibility tables after create_all.
-    await _apply_table_drops()
     # Step 1c: recover conflicts left "resolving" by a crash mid-conclude.
     await _reset_stuck_resolving()
     # Step 1d: a dead process cannot still own a running Polynoia turn.

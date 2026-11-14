@@ -383,6 +383,110 @@ def test_present_tool_description_teaches_link_handoff():
     assert "expose" not in desc
 
 
+# ── AI-disclosure sidecar at the present chokepoint (blueprint §9) ───────────
+
+
+class _FakePresentResp:
+    def __init__(self, payload: dict | None = None):
+        self._payload = (
+            payload if payload is not None else {"ok": True, "message_id": "present-test"}
+        )
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._payload
+
+
+def _patch_present_http(monkeypatch, captured: dict, resp: dict | None = None):
+    class _FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None):
+            captured["url"] = url
+            captured["body"] = json
+            return _FakePresentResp(resp)
+
+    monkeypatch.setattr(tools_module.httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setenv("POLYNOIA_API_BASE", "http://test-server")
+
+
+@pytest.mark.asyncio
+async def test_present_writes_disclosure_sidecar_for_manuscript(ctx, monkeypatch):
+    captured: dict = {}
+    _patch_present_http(monkeypatch, captured)
+    await TOOL_REGISTRY["write"].execute(ctx, {"path": "paper.docx", "content": "manuscript"})
+    res = await TOOL_REGISTRY["present"].execute(ctx, {"paths": ["paper.docx"]})
+    assert res["presented"] is True
+    sidecar = ctx.sandbox.root / "AI-DISCLOSURE.md"
+    assert sidecar.exists()
+    assert "AI 生成披露" in sidecar.read_text(encoding="utf-8")
+    # The presented file list is unchanged (sidecar rides the repo, not the panel).
+    assert captured["body"]["paths"] == ["paper.docx"]
+
+
+@pytest.mark.asyncio
+async def test_present_opt_out_writes_no_sidecar(ctx, monkeypatch):
+    captured: dict = {}
+    _patch_present_http(monkeypatch, captured)
+    await TOOL_REGISTRY["write"].execute(ctx, {"path": "paper.docx", "content": "manuscript"})
+    await TOOL_REGISTRY["present"].execute(
+        ctx, {"paths": ["paper.docx"], "ai_disclosure": False}
+    )
+    assert not (ctx.sandbox.root / "AI-DISCLOSURE.md").exists()
+    assert captured["body"]["ai_disclosure"] is False
+
+
+@pytest.mark.asyncio
+async def test_present_html_writes_no_sidecar(ctx, monkeypatch):
+    captured: dict = {}
+    _patch_present_http(monkeypatch, captured)
+    await TOOL_REGISTRY["write"].execute(ctx, {"path": "demo.html", "content": "<html></html>"})
+    await TOOL_REGISTRY["present"].execute(ctx, {"paths": ["demo.html"]})
+    assert not (ctx.sandbox.root / "AI-DISCLOSURE.md").exists()
+
+
+@pytest.mark.asyncio
+async def test_present_forwards_custom_disclosure_and_sidecar_reflects_approval(ctx, monkeypatch):
+    captured: dict = {}
+    _patch_present_http(monkeypatch, captured)
+    await TOOL_REGISTRY["write"].execute(ctx, {"path": "paper.docx", "content": "manuscript"})
+    override = {"human_review": {"status": "approved", "ref": "G14", "note": "终稿批准"}}
+    await TOOL_REGISTRY["present"].execute(
+        ctx, {"paths": ["paper.docx"], "ai_disclosure": override}
+    )
+    assert captured["body"]["ai_disclosure"] == override
+    text = (ctx.sandbox.root / "AI-DISCLOSURE.md").read_text(encoding="utf-8")
+    assert "G14" in text
+    assert "已经人工评审与批准" in text
+
+
+@pytest.mark.asyncio
+async def test_present_blocked_by_release_gate_reports_failure(ctx, monkeypatch):
+    """ReleaseGate answers HTTP 200 + ok:True + blocked:True, so raise_for_status
+    does not catch it. The tool must report presented:False (not success) — the
+    card never reached the user. Regression for the silent-delivery-failure bug."""
+    captured: dict = {}
+    _patch_present_http(
+        monkeypatch,
+        captured,
+        resp={"ok": True, "blocked": True, "reason_codes": ["purpose_mismatch"]},
+    )
+    await TOOL_REGISTRY["write"].execute(ctx, {"path": "paper.docx", "content": "manuscript"})
+    res = await TOOL_REGISTRY["present"].execute(ctx, {"paths": ["paper.docx"]})
+    assert res["presented"] is False
+    assert res["blocked"] is True
+    assert res["reason_codes"] == ["purpose_mismatch"]
+
+
 # ── Role-gated tool exposure (ADR-013 + location gate) ───────────
 
 
@@ -429,7 +533,7 @@ def test_is_concurrent_safe_surfaces_as_readonly_hint() -> None:
     rest, so this one flag gives claude isConcurrentSafe batching (keeps Pro login).
     Read-only/idempotent tools are safe; anything that mutates state is a barrier.
     """
-    SAFE = {"read", "grep", "glob", "recall", "wait"}
+    SAFE = {"read", "grep", "glob", "recall", "wait", "search_literature", "verify_citations", "search_papers", "get_budget", "search_templates", "get_template"}
     for name, tool in TOOL_REGISTRY.items():
         hint = tool.spec().annotations.readOnlyHint
         assert hint == tool.is_concurrent_safe, f"{name}: spec hint != flag"
@@ -464,3 +568,275 @@ async def test_large_result_spills_to_file(ctx) -> None:
     # error / timeout → never spilled (must stay inline + visible)
     err = {"kind": "error", "error": "y" * (_MAX_RESULT_BYTES + 2000)}
     assert _maybe_spill_large_result(err, ctx, "read") is err
+
+
+@pytest.mark.asyncio
+async def test_search_literature_scopes_to_conv_workspace(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def callback(path, **kwargs):
+        calls.append({"path": path, **kwargs})
+        if kwargs.get("method") == "GET":
+            return {"id": "conv_test", "workspace_id": "ws1"}
+        return {"results": [{"title": "Attention", "page": 2, "score": 0.6}]}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    ctx = ToolContext(conv_id="conv_test", agent_id="a")
+    out = await TOOL_REGISTRY["search_literature"].execute(
+        ctx, {"query": "self-attention", "top_k": 99}
+    )
+    assert out["kind"] == "literature_hits" and out["count"] == 1
+    assert calls[0]["path"] == "/api/conversations/conv_test"
+    assert calls[1]["path"] == "/api/research/search"
+    assert calls[1]["json"] == {
+        "query": "self-attention",
+        "workspace_id": "ws1",
+        "top_k": 20,
+    }
+
+
+@pytest.mark.asyncio
+async def test_search_literature_all_projects_and_errors(monkeypatch) -> None:
+    async def callback(path, **kwargs):
+        if kwargs.get("method") == "GET":
+            raise AssertionError("all_projects must skip the conv lookup")
+        return {"kind": "error", "error": "index empty", "detail": "rebuild"}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    ctx = ToolContext(conv_id="conv_test", agent_id="a")
+    out = await TOOL_REGISTRY["search_literature"].execute(
+        ctx, {"query": "x", "all_projects": True}
+    )
+    assert out["kind"] == "error" and out["error"] == "index empty"
+
+    async def never(*_a, **_k):
+        raise AssertionError("empty query must fail before any callback")
+
+    monkeypatch.setattr(tools_module, "_callback_server", never)
+    out = await TOOL_REGISTRY["search_literature"].execute(ctx, {"query": "  "})
+    assert out["kind"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_search_papers_forwards_and_errors(ctx, monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def callback(path, **kwargs):
+        calls.append({"path": path, **kwargs})
+        return {"query": "graph rag", "results": [{"title": "P", "source": "arxiv"}], "sources": {}}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["search_papers"].execute(
+        ctx, {"query": "graph rag", "limit": 5, "sources": ["arxiv"]}
+    )
+    assert out["kind"] == "external_papers" and len(out["results"]) == 1
+    assert calls[0]["path"] == "/api/research/search-external"
+    assert calls[0]["json"] == {"query": "graph rag", "limit": 5, "sources": ["arxiv"]}
+
+    # Empty query fails before any callback.
+    async def never(*_a, **_k):
+        raise AssertionError("empty query must fail before any callback")
+
+    monkeypatch.setattr(tools_module, "_callback_server", never)
+    out = await TOOL_REGISTRY["search_papers"].execute(ctx, {"query": "  "})
+    assert out["kind"] == "error"
+
+    # Server-side error envelope passes through.
+    async def err_cb(path, **kwargs):
+        return {"kind": "error", "error": "no sources"}
+
+    monkeypatch.setattr(tools_module, "_callback_server", err_cb)
+    out = await TOOL_REGISTRY["search_papers"].execute(ctx, {"query": "x"})
+    assert out["kind"] == "error" and out["error"] == "no sources"
+
+
+@pytest.mark.asyncio
+async def test_set_budget_forwards_and_validates(ctx, monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def callback(path, **kwargs):
+        calls.append({"path": path, **kwargs})
+        return {"active": True, "caps": {"token_cap": 1000, "wall_clock_cap_s": 0, "run_cap": 5}}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["set_budget"].execute(
+        ctx, {"scope": "消融批次A", "token_cap": 1000, "run_cap": 5}
+    )
+    assert out["kind"] == "budget_set" and out["active"] is True
+    assert calls[0]["path"] == "/api/conversations/conv_test/budget"
+    assert calls[0]["method"] == "PUT"
+    assert calls[0]["json"] == {
+        "scope": "消融批次A", "token_cap": 1000, "wall_clock_cap_s": 0, "run_cap": 5,
+    }
+
+    # All-zero caps mean no ceiling → reject before any callback.
+    async def never(*_a, **_k):
+        raise AssertionError("all-zero caps must fail before any callback")
+
+    monkeypatch.setattr(tools_module, "_callback_server", never)
+    out = await TOOL_REGISTRY["set_budget"].execute(ctx, {"scope": "x"})
+    assert out["kind"] == "error"
+
+    # Negative caps clamp to 0; a single positive cap is enough to pass.
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["set_budget"].execute(
+        ctx, {"token_cap": -5, "wall_clock_cap_s": 60}
+    )
+    assert out["kind"] == "budget_set"
+    assert calls[-1]["json"]["token_cap"] == 0
+    assert calls[-1]["json"]["wall_clock_cap_s"] == 60
+
+    # Server-side error envelope passes through.
+    async def err_cb(path, **kwargs):
+        return {"kind": "error", "error": "boom"}
+
+    monkeypatch.setattr(tools_module, "_callback_server", err_cb)
+    out = await TOOL_REGISTRY["set_budget"].execute(ctx, {"run_cap": 3})
+    assert out["kind"] == "error" and out["error"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_get_budget_reads_status(ctx, monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def callback(path, **kwargs):
+        calls.append({"path": path, **kwargs})
+        return {"active": True, "used": {"tokens": 100}, "ledger": [{"tokens": 100}]}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["get_budget"].execute(ctx, {})
+    assert out["kind"] == "budget" and out["active"] is True
+    assert out["ledger"] == [{"tokens": 100}]
+    assert calls[0]["path"] == "/api/conversations/conv_test/budget"
+    assert calls[0]["method"] == "GET"
+
+    # No budget set → active:false flows through unchanged.
+    async def none_cb(path, **kwargs):
+        return {"active": False}
+
+    monkeypatch.setattr(tools_module, "_callback_server", none_cb)
+    out = await TOOL_REGISTRY["get_budget"].execute(ctx, {})
+    assert out["kind"] == "budget" and out["active"] is False
+
+
+@pytest.mark.asyncio
+async def test_search_templates_scopes_and_forwards(ctx, monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def callback(path, **kwargs):
+        calls.append({"path": path, **kwargs})
+        if path == "/api/conversations/conv_test":
+            return {"id": "conv_test", "workspace_id": "ws1"}
+        return {"count": 1, "results": [{"template_id": "t1", "venue_name": "ACL", "match_type": "alias"}]}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["search_templates"].execute(
+        ctx, {"query": "ACL", "issn": "1234-5678", "year_edition": "2026", "top_k": 99}
+    )
+    assert out["kind"] == "template_matches" and out["count"] == 1
+    assert calls[0]["path"] == "/api/conversations/conv_test"
+    assert calls[1]["path"] == "/api/templates/search"
+    assert calls[1]["method"] == "GET"
+    params = calls[1]["params"]
+    assert params["q"] == "ACL"
+    assert params["workspace_id"] == "ws1"
+    assert params["issn"] == "1234-5678"
+    assert params["year_edition"] == "2026"
+    assert params["top_k"] == 20  # clamped
+
+    # Empty query AND issn fails before any callback.
+    async def never(*_a, **_k):
+        raise AssertionError("empty query+issn must fail before any callback")
+
+    monkeypatch.setattr(tools_module, "_callback_server", never)
+    out = await TOOL_REGISTRY["search_templates"].execute(ctx, {"query": "  "})
+    assert out["kind"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_search_templates_honest_miss_and_error(ctx, monkeypatch) -> None:
+    async def callback(path, **kwargs):
+        if path == "/api/conversations/conv_test":
+            return {"workspace_id": None}
+        return {"count": 0, "results": []}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["search_templates"].execute(ctx, {"query": "Unknown Venue"})
+    assert out["kind"] == "template_matches" and out["count"] == 0
+
+    async def err_cb(path, **kwargs):
+        if path == "/api/conversations/conv_test":
+            return {"workspace_id": None}
+        return {"kind": "error", "error": "boom"}
+
+    monkeypatch.setattr(tools_module, "_callback_server", err_cb)
+    out = await TOOL_REGISTRY["search_templates"].execute(ctx, {"query": "ACL"})
+    assert out["kind"] == "error" and out["error"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_get_template_forwards(ctx, monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def callback(path, **kwargs):
+        calls.append({"path": path, **kwargs})
+        return {"id": "t1", "venue_name": "ACL", "profile_json": {"limits": {"word_cap": 8000}}}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["get_template"].execute(ctx, {"template_id": "t1"})
+    assert out["kind"] == "template" and out["profile_json"]["limits"]["word_cap"] == 8000
+    assert calls[0]["path"] == "/api/templates/t1"
+    assert calls[0]["method"] == "GET"
+
+    async def never(*_a, **_k):
+        raise AssertionError("missing template_id must fail before any callback")
+
+    monkeypatch.setattr(tools_module, "_callback_server", never)
+    out = await TOOL_REGISTRY["get_template"].execute(ctx, {})
+    assert out["kind"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_save_template_revise_via_patch(ctx, monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def callback(path, **kwargs):
+        calls.append({"path": path, **kwargs})
+        return {"id": "t1", "status": "draft", "version": 2}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["save_template"].execute(
+        ctx,
+        {"template_id": "t1", "profile_json": {"limits": {"word_cap": 7000}}, "profile_md": "# v2"},
+    )
+    assert out["kind"] == "template_saved" and out["version"] == 2
+    assert calls[0]["path"] == "/api/templates/t1"
+    assert calls[0]["method"] == "PATCH"
+    assert calls[0]["json"]["profile_json"] == {"limits": {"word_cap": 7000}}
+    assert calls[0]["json"]["profile_md"] == "# v2"
+
+
+@pytest.mark.asyncio
+async def test_save_template_create_via_post(ctx, monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def callback(path, **kwargs):
+        calls.append({"path": path, **kwargs})
+        return {"id": "new", "status": "draft", "version": 1}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["save_template"].execute(
+        ctx, {"venue_name": "NeurIPS", "template_type": "latex", "profile_json": {}}
+    )
+    assert out["kind"] == "template_saved"
+    assert calls[0]["path"] == "/api/templates"
+    assert calls[0]["method"] == "POST"
+    assert calls[0]["json"]["venue_name"] == "NeurIPS"
+
+    # Neither template_id nor venue_name → reject before any callback.
+    async def never(*_a, **_k):
+        raise AssertionError("missing id+venue_name must fail before any callback")
+
+    monkeypatch.setattr(tools_module, "_callback_server", never)
+    out = await TOOL_REGISTRY["save_template"].execute(ctx, {"profile_json": {}})
+    assert out["kind"] == "error"

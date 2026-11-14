@@ -78,8 +78,9 @@ def test_parse_rejects_no_frontmatter(tmp_path) -> None:
 async def test_list_filters_and_skips_meta(catalog) -> None:
     res = await list_presets()
     assert res["synced"] is True
-    assert res["total"] == 2  # scripts/ + README skipped
-    assert {d["key"] for d in res["divisions"]} == {"engineering", "design"}
+    builtin_count = len(role_presets._builtin_presets())
+    assert res["total"] == 2 + builtin_count  # scripts/ + README skipped
+    assert {d["key"] for d in res["divisions"]} == {"engineering", "design", "research"}
     eng = await list_presets(division="engineering")
     assert [p["name"] for p in eng["presets"]] == ["Frontend Developer"]
     q = await list_presets(q="brand")
@@ -88,7 +89,33 @@ async def test_list_filters_and_skips_meta(catalog) -> None:
 
 
 @pytest.mark.asyncio
-async def test_hire_creates_contact_with_preset_prompt(catalog) -> None:
+async def test_builtin_research_presets_available_without_sync(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("polynoia.settings.settings.sandbox_root", tmp_path / "sb")
+    role_presets._cache["head"] = None
+    res = await list_presets(division="research")
+    assert res["synced"] is False
+    names = {p["name"] for p in res["presets"]}
+    assert {"文献管家", "实验数据分析师", "论文写手", "审稿人", "科研协调者"} <= names
+    full = await get_preset("research__literature-librarian")
+    assert full["division_label"] == "科研"
+    assert "search_literature" in full["body"]
+
+
+@pytest.mark.asyncio
+async def test_hire_creates_contact_with_preset_prompt(catalog, monkeypatch) -> None:
+    # Hermetic: hiring checks host credential readiness + CLI presence; neither
+    # should be required to test the preset→contact mapping itself.
+    monkeypatch.setattr(
+        "polynoia.api.onboarding.credential_state",
+        lambda adapter_id: {
+            "credential_ready": True,
+            "credential_source": "cli-login",
+            "auth_path": "/tmp/fake-auth.json",
+            "contact_endpoint": False,
+            "allows_unverified_host_login": True,
+        },
+    )
+    monkeypatch.setattr("shutil.which", lambda *a, **k: "/usr/local/bin/opencode")
     full = await get_preset("engineering__frontend-developer")
     assert full["body"]
     created = await hire_preset(

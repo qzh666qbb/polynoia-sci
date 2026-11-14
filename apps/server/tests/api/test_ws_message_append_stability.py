@@ -147,12 +147,16 @@ async def ws_env(monkeypatch, tmp_path: Path):
 async def _user_ids(sessions, conv_id: str) -> list[str]:
     async with sessions() as db:
         rows = (
-            await db.execute(
-                select(MessageRow)
-                .where(MessageRow.conv_id == conv_id, MessageRow.sender_id == "you")
-                .order_by(MessageRow.created_at, MessageRow.id)
+            (
+                await db.execute(
+                    select(MessageRow)
+                    .where(MessageRow.conv_id == conv_id, MessageRow.sender_id == "you")
+                    .order_by(MessageRow.created_at, MessageRow.id)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [row.id for row in rows]
 
 
@@ -211,9 +215,7 @@ async def test_retry_turn_is_distinct_from_user_message(ws_env, monkeypatch) -> 
     ws = ScriptedWebSocket()
     handler = asyncio.create_task(ws_module.ws_conv(ws, conv_id))
     try:
-        await ws.incoming.put(
-            json.dumps({"kind": "retry_turn", "turn_id": "turn-prior-retry"})
-        )
+        await ws.incoming.put(json.dumps({"kind": "retry_turn", "turn_id": "turn-prior-retry"}))
         await _eventually(lambda: "retry_of_turn_id" in captured)
         assert captured["agent_id"] == "agent-a"
         assert captured["text"] == "stored turn input"
@@ -370,8 +372,7 @@ async def test_clean_turn_keeps_live_projection_until_final_text_is_durable(
         # blocked.  Refresh must still receive both active phase and accumulated
         # text; idle cannot be published yet.
         assert not any(
-            chunk["data"]["status"] == "idle"
-            for chunk in _chunks(ws, "data-agent-status")
+            chunk["data"]["status"] == "idle" for chunk in _chunks(ws, "data-agent-status")
         )
         resume_frames = routes._live_resume_frames(conv_id)
         assert any('"type": "data-agent-status"' in frame for frame in resume_frames)
@@ -379,31 +380,38 @@ async def test_clean_turn_keeps_live_projection_until_final_text_is_durable(
 
         async with sessions() as db:
             before = (
-                await db.execute(
-                    select(MessageRow).where(
-                        MessageRow.conv_id == conv_id,
-                        MessageRow.sender_id == agent_id,
+                (
+                    await db.execute(
+                        select(MessageRow).where(
+                            MessageRow.conv_id == conv_id,
+                            MessageRow.sender_id == agent_id,
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         assert not any(row.payload.get("kind") == "text" for row in before)
 
         release_persist.set()
         await _eventually(
             lambda: any(
-                chunk["data"]["status"] == "idle"
-                for chunk in _chunks(ws, "data-agent-status")
+                chunk["data"]["status"] == "idle" for chunk in _chunks(ws, "data-agent-status")
             )
         )
         async with sessions() as db:
             after = (
-                await db.execute(
-                    select(MessageRow).where(
-                        MessageRow.conv_id == conv_id,
-                        MessageRow.sender_id == agent_id,
+                (
+                    await db.execute(
+                        select(MessageRow).where(
+                            MessageRow.conv_id == conv_id,
+                            MessageRow.sender_id == agent_id,
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         assert any(
             row.payload.get("kind") == "text"
             and row.payload["body"][0]["c"] == "persist-before-idle"
@@ -417,9 +425,56 @@ async def test_clean_turn_keeps_live_projection_until_final_text_is_durable(
 
 
 @pytest.mark.asyncio
-async def test_immediate_nonretryable_terminal_error_runs_adapter_once(
+async def test_final_text_records_conversation_message_release_decision(
     ws_env, monkeypatch
 ) -> None:
+    """U5 (§17, §33.2): the durable final text is a user-visible output, so it
+    must carry a ReleaseDecision. The local human owner's conv role ALLOWs the
+    normal flow — coverage without over-denial."""
+    from polynoia.governance.release import RELEASE_GATE
+
+    conv_id, sessions = ws_env
+    agent_id = await _seed_adapter_agent(sessions, conv_id)
+    session = _TextTurnSession("gated final")
+    await _install_turn_test_runtime(monkeypatch, session)
+
+    ws = ScriptedWebSocket()
+    handler = asyncio.create_task(ws_module.ws_conv(ws, conv_id))
+    try:
+        await ws.send_user(
+            text="produce one final", msg_id="user-gate-order", members=["you", agent_id]
+        )
+        await _eventually(
+            lambda: any(
+                chunk["data"]["status"] == "idle" for chunk in _chunks(ws, "data-agent-status")
+            )
+        )
+        async with sessions() as db:
+            rows = (
+                (
+                    await db.execute(
+                        select(MessageRow).where(
+                            MessageRow.conv_id == conv_id, MessageRow.sender_id == agent_id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert any(
+            row.payload.get("kind") == "text" and row.payload["body"][0]["c"] == "gated final"
+            for row in rows
+        )
+        decisions = await RELEASE_GATE.list_decisions(conv_id, channel="conversation_message")
+        assert len(decisions) == 1
+        assert decisions[0]["action"] == "allow"
+    finally:
+        await ws.disconnect()
+        await asyncio.wait_for(handler, timeout=2.0)
+
+
+@pytest.mark.asyncio
+async def test_immediate_nonretryable_terminal_error_runs_adapter_once(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
     agent_id = await _seed_adapter_agent(sessions, conv_id)
 
@@ -451,8 +506,7 @@ async def test_immediate_nonretryable_terminal_error_runs_adapter_once(
         )
         await _eventually(
             lambda: any(
-                chunk["data"]["status"] == "idle"
-                for chunk in _chunks(ws, "data-agent-status")
+                chunk["data"]["status"] == "idle" for chunk in _chunks(ws, "data-agent-status")
             )
         )
         assert session.send_calls == 1
@@ -462,10 +516,10 @@ async def test_immediate_nonretryable_terminal_error_runs_adapter_once(
 
         async with sessions() as db:
             rows = (
-                await db.execute(
-                    select(MessageRow).where(MessageRow.conv_id == conv_id)
-                )
-            ).scalars().all()
+                (await db.execute(select(MessageRow).where(MessageRow.conv_id == conv_id)))
+                .scalars()
+                .all()
+            )
         errors = [row for row in rows if row.payload.get("kind") == "error"]
         assert len(errors) == 1
         assert errors[0].payload["message"] == "fatal authentication configuration"
@@ -475,9 +529,7 @@ async def test_immediate_nonretryable_terminal_error_runs_adapter_once(
 
 
 @pytest.mark.asyncio
-async def test_retry_notice_and_phase_are_written_to_live_resume(
-    ws_env, monkeypatch
-) -> None:
+async def test_retry_notice_and_phase_are_written_to_live_resume(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
     agent_id = await _seed_adapter_agent(sessions, conv_id)
 
@@ -488,9 +540,7 @@ async def test_retry_notice_and_phase_are_written_to_live_resume(
                 raise RuntimeError("stale harness session")
             # Base implementation owns the successful-attempt increment.
             self.send_calls -= 1
-            async for event in super().send(
-                task_id=task_id, text=text, attachments=attachments
-            ):
+            async for event in super().send(task_id=task_id, text=text, attachments=attachments):
                 yield event
 
     session = RetryThenTextSession("recovered")
@@ -509,9 +559,7 @@ async def test_retry_notice_and_phase_are_written_to_live_resume(
         original_note_retry(conv, agent, notice_id, message)
         retry_recorded.set()
 
-    def note_status(
-        conv: str, agent: str, status: str, extra: dict | None = None
-    ) -> None:
+    def note_status(conv: str, agent: str, status: str, extra: dict | None = None) -> None:
         statuses.append((status, extra))
         original_note_status(conv, agent, status, extra)
 
@@ -532,8 +580,7 @@ async def test_retry_notice_and_phase_are_written_to_live_resume(
         assert any('"status": "streaming"' in frame for frame in retry_resume)
         await _eventually(
             lambda: any(
-                chunk["data"]["status"] == "idle"
-                for chunk in _chunks(ws, "data-agent-status")
+                chunk["data"]["status"] == "idle" for chunk in _chunks(ws, "data-agent-status")
             )
         )
         assert session.send_calls == 2
@@ -552,9 +599,7 @@ async def test_retry_notice_and_phase_are_written_to_live_resume(
 
 
 @pytest.mark.asyncio
-async def test_single_socket_messages_cannot_overtake_during_persist(
-    ws_env, monkeypatch
-) -> None:
+async def test_single_socket_messages_cannot_overtake_during_persist(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
     ws = ScriptedWebSocket()
     first_entered = asyncio.Event()
@@ -595,9 +640,7 @@ async def test_single_socket_messages_cannot_overtake_during_persist(
             release_first.set()
 
         await _eventually(lambda: len(_chunks(ws, "data-text")) == 2)
-        await _eventually(
-            lambda: len(RUNTIME.dispatchers.get(conv_id, set())) == 0
-        )
+        await _eventually(lambda: len(RUNTIME.dispatchers.get(conv_id, set())) == 0)
         persisted_ids = await _user_ids(sessions, conv_id)
 
         assert overtook is False, "the second frame committed while the first was blocked"
@@ -634,9 +677,7 @@ async def test_exact_replay_acks_twice_but_routes_once(ws_env, monkeypatch) -> N
 
         async with sessions() as db:
             row_count = await db.scalar(
-                select(func.count()).select_from(MessageRow).where(
-                    MessageRow.id == "stable-id"
-                )
+                select(func.count()).select_from(MessageRow).where(MessageRow.id == "stable-id")
             )
 
         assert _chunks(ws, "data-user-message-ack") == [
@@ -645,9 +686,7 @@ async def test_exact_replay_acks_twice_but_routes_once(ws_env, monkeypatch) -> N
         ]
         assert row_count == 1
         assert registrations == [(conv_id, agent_id)]
-        assert [chunk["id"] for chunk in _chunks(ws, "data-text")] == [
-            "stable-id"
-        ]
+        assert [chunk["id"] for chunk in _chunks(ws, "data-text")] == ["stable-id"]
     finally:
         if not handler.done():
             await ws.disconnect()
@@ -655,9 +694,7 @@ async def test_exact_replay_acks_twice_but_routes_once(ws_env, monkeypatch) -> N
 
 
 @pytest.mark.asyncio
-async def test_missing_message_id_uses_server_id_and_acks_it(
-    ws_env, monkeypatch
-) -> None:
+async def test_missing_message_id_uses_server_id_and_acks_it(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
     ws = ScriptedWebSocket()
 
@@ -695,9 +732,7 @@ async def test_missing_message_id_uses_server_id_and_acks_it(
 
 
 @pytest.mark.asyncio
-async def test_conflicting_replay_nacks_without_overwrite_or_reroute(
-    ws_env, monkeypatch
-) -> None:
+async def test_conflicting_replay_nacks_without_overwrite_or_reroute(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
     agent_id = await _seed_adapter_agent(sessions, conv_id)
     ws = ScriptedWebSocket()
@@ -738,12 +773,8 @@ async def test_conflicting_replay_nacks_without_overwrite_or_reroute(
             {"kind": "text", "body": [{"t": "p", "c": "original"}]}
         ]
         assert registrations == [(conv_id, agent_id)]
-        assert [chunk["id"] for chunk in _chunks(ws, "data-user-message-ack")] == [
-            "stable-id"
-        ]
-        assert [chunk["id"] for chunk in _chunks(ws, "data-text")] == [
-            "stable-id"
-        ]
+        assert [chunk["id"] for chunk in _chunks(ws, "data-user-message-ack")] == ["stable-id"]
+        assert [chunk["id"] for chunk in _chunks(ws, "data-text")] == ["stable-id"]
     finally:
         if not handler.done():
             await ws.disconnect()
@@ -784,9 +815,7 @@ async def test_retryable_persistence_failure_stops_socket_and_replay_preserves_f
     try:
         await ws.send_user(text="fails", msg_id="m1")
         await ws.send_user(text="survives", msg_id="m2")
-        await _eventually(
-            lambda: bool(_chunks(ws, "data-user-message-nack"))
-        )
+        await _eventually(lambda: bool(_chunks(ws, "data-user-message-nack")))
         await asyncio.wait_for(handler, timeout=2.0)
 
         assert _chunks(ws, "data-user-message-nack") == [
@@ -803,17 +832,14 @@ async def test_retryable_persistence_failure_stops_socket_and_replay_preserves_f
         # The replacement replays the still-pending outbox from its first entry.
         # m2 must not have crossed the retryable m1 failure on the old handler.
         replacement = ScriptedWebSocket()
-        replacement_handler = asyncio.create_task(
-            ws_module.ws_conv(replacement, conv_id)
-        )
+        replacement_handler = asyncio.create_task(ws_module.ws_conv(replacement, conv_id))
         await replacement.send_user(text="fails", msg_id="m1")
         await replacement.send_user(text="survives", msg_id="m2")
         await _eventually(
-            lambda: [
-                chunk["id"]
-                for chunk in _chunks(replacement, "data-user-message-ack")
-            ]
-            == ["m1", "m2"]
+            lambda: (
+                [chunk["id"] for chunk in _chunks(replacement, "data-user-message-ack")]
+                == ["m1", "m2"]
+            )
         )
         await replacement.disconnect()
         await asyncio.wait_for(replacement_handler, timeout=2.0)
@@ -826,9 +852,7 @@ async def test_retryable_persistence_failure_stops_socket_and_replay_preserves_f
 
 
 @pytest.mark.asyncio
-async def test_delivery_receipts_are_local_to_the_originating_socket(
-    ws_env, monkeypatch
-) -> None:
+async def test_delivery_receipts_are_local_to_the_originating_socket(ws_env, monkeypatch) -> None:
     conv_id, _sessions = ws_env
     first_ws = ScriptedWebSocket()
     second_ws = ScriptedWebSocket()
@@ -844,31 +868,33 @@ async def test_delivery_receipts_are_local_to_the_originating_socket(
         await first_ws.send_user(text="from first", msg_id="first-id")
         await second_ws.send_user(text="from second", msg_id="second-id")
         await _eventually(
-            lambda: len(_chunks(first_ws, "data-user-message-ack")) >= 1
-            and len(_chunks(second_ws, "data-user-message-ack")) >= 1
+            lambda: (
+                len(_chunks(first_ws, "data-user-message-ack")) >= 1
+                and len(_chunks(second_ws, "data-user-message-ack")) >= 1
+            )
         )
 
-        assert [
-            chunk["id"] for chunk in _chunks(first_ws, "data-user-message-ack")
-        ] == ["first-id"]
-        assert [
-            chunk["id"] for chunk in _chunks(second_ws, "data-user-message-ack")
-        ] == ["second-id"]
+        assert [chunk["id"] for chunk in _chunks(first_ws, "data-user-message-ack")] == ["first-id"]
+        assert [chunk["id"] for chunk in _chunks(second_ws, "data-user-message-ack")] == [
+            "second-id"
+        ]
         await _eventually(
-            lambda: len(_chunks(first_ws, "data-text")) == 2
-            and len(_chunks(second_ws, "data-text")) == 2
+            lambda: (
+                len(_chunks(first_ws, "data-text")) == 2
+                and len(_chunks(second_ws, "data-text")) == 2
+            )
         )
-        assert {
-            chunk["id"] for chunk in _chunks(first_ws, "data-text")
-        } == {"first-id", "second-id"}
-        assert {
-            chunk["id"] for chunk in _chunks(second_ws, "data-text")
-        } == {"first-id", "second-id"}
+        assert {chunk["id"] for chunk in _chunks(first_ws, "data-text")} == {
+            "first-id",
+            "second-id",
+        }
+        assert {chunk["id"] for chunk in _chunks(second_ws, "data-text")} == {
+            "first-id",
+            "second-id",
+        }
 
         await first_ws.send_user(text="conflict", msg_id="first-id")
-        await _eventually(
-            lambda: len(_chunks(first_ws, "data-user-message-nack")) == 1
-        )
+        await _eventually(lambda: len(_chunks(first_ws, "data-user-message-nack")) == 1)
         assert _chunks(second_ws, "data-user-message-nack") == []
     finally:
         await first_ws.disconnect()
@@ -877,9 +903,7 @@ async def test_delivery_receipts_are_local_to_the_originating_socket(
 
 
 @pytest.mark.asyncio
-async def test_unique_id_race_is_reclassified_as_terminal_conflict(
-    ws_env, monkeypatch
-) -> None:
+async def test_unique_id_race_is_reclassified_as_terminal_conflict(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
     other_conv_id = new_ulid()
     shared_id = "cross-conv-id"
@@ -943,9 +967,7 @@ async def test_unique_id_race_is_reclassified_as_terminal_conflict(
 
 
 @pytest.mark.asyncio
-async def test_unique_id_race_exact_winner_becomes_duplicate_ack(
-    ws_env, monkeypatch
-) -> None:
+async def test_unique_id_race_exact_winner_becomes_duplicate_ack(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
     stable_id = "same-race-id"
     payload = {"kind": "text", "body": [{"t": "p", "c": "same"}]}
@@ -1045,9 +1067,10 @@ async def test_post_ack_routing_failure_reports_once_and_loop_continues(
             "routing-fails",
             "routing-survives",
         ]
-        assert [
-            chunk["id"] for chunk in _chunks(ws, "data-user-message-ack")
-        ] == ["routing-fails", "routing-survives"]
+        assert [chunk["id"] for chunk in _chunks(ws, "data-user-message-ack")] == [
+            "routing-fails",
+            "routing-survives",
+        ]
         assert _chunks(ws, "data-user-message-nack") == []
         assert spawn_calls == [(conv_id, agent_id), (conv_id, agent_id)]
         assert len(error_calls) == 1
@@ -1060,9 +1083,7 @@ async def test_post_ack_routing_failure_reports_once_and_loop_continues(
 
 
 @pytest.mark.asyncio
-async def test_new_message_orders_ack_echo_before_turn_registration(
-    ws_env, monkeypatch
-) -> None:
+async def test_new_message_orders_ack_echo_before_turn_registration(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
     agent_id = await _seed_adapter_agent(sessions, conv_id)
     events: list[str] = []
@@ -1092,9 +1113,11 @@ async def test_new_message_orders_ack_echo_before_turn_registration(
             members=["you", agent_id],
         )
         await _eventually(
-            lambda: len(events) == 2
-            and len(_chunks(ws, "data-user-message-ack")) == 1
-            and len(_chunks(ws, "data-text")) == 1
+            lambda: (
+                len(events) == 2
+                and len(_chunks(ws, "data-user-message-ack")) == 1
+                and len(_chunks(ws, "data-text")) == 1
+            )
         )
         await ws.disconnect()
         await asyncio.wait_for(handler, timeout=2.0)
@@ -1105,9 +1128,7 @@ async def test_new_message_orders_ack_echo_before_turn_registration(
             if '"type":"data-user-message-ack"' in frame
         )
         echo_index = next(
-            index
-            for index, frame in enumerate(ws.sent)
-            if '"type":"data-text"' in frame
+            index for index, frame in enumerate(ws.sent) if '"type":"data-text"' in frame
         )
         assert ack_index < echo_index
         assert events == ["broadcast-complete", "turn-registered"]
@@ -1118,9 +1139,7 @@ async def test_new_message_orders_ack_echo_before_turn_registration(
 
 
 @pytest.mark.asyncio
-async def test_unique_id_race_second_integrity_failure_is_retryable(
-    ws_env, monkeypatch
-) -> None:
+async def test_unique_id_race_second_integrity_failure_is_retryable(ws_env, monkeypatch) -> None:
     conv_id, _sessions = ws_env
     attempts = 0
 
@@ -1152,9 +1171,7 @@ async def test_unique_id_race_second_integrity_failure_is_retryable(
 
 
 @pytest.mark.asyncio
-async def test_two_handlers_share_ingress_lock_until_first_finishes(
-    ws_env, monkeypatch
-) -> None:
+async def test_two_handlers_share_ingress_lock_until_first_finishes(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
     first_entered = asyncio.Event()
     second_entered = asyncio.Event()
@@ -1191,13 +1208,15 @@ async def test_two_handlers_share_ingress_lock_until_first_finishes(
         release_first.set()
         await asyncio.wait_for(second_entered.wait(), timeout=1.0)
         await _eventually(
-            lambda: any(
-                chunk["id"] == "first-id"
-                for chunk in _chunks(first_ws, "data-user-message-ack")
-            )
-            and any(
-                chunk["id"] == "second-id"
-                for chunk in _chunks(second_ws, "data-user-message-ack")
+            lambda: (
+                any(
+                    chunk["id"] == "first-id"
+                    for chunk in _chunks(first_ws, "data-user-message-ack")
+                )
+                and any(
+                    chunk["id"] == "second-id"
+                    for chunk in _chunks(second_ws, "data-user-message-ack")
+                )
             )
         )
         assert await _user_ids(sessions, conv_id) == ["first-id", "second-id"]
@@ -1234,9 +1253,7 @@ async def test_ack_is_not_sent_until_commit_finishes(ws_env, monkeypatch) -> Non
         assert _chunks(ws, "data-user-message-ack") == []
 
         release_commit.set()
-        await _eventually(
-            lambda: len(_chunks(ws, "data-user-message-ack")) == 1
-        )
+        await _eventually(lambda: len(_chunks(ws, "data-user-message-ack")) == 1)
     finally:
         release_commit.set()
         await ws.disconnect()
@@ -1244,9 +1261,7 @@ async def test_ack_is_not_sent_until_commit_finishes(ws_env, monkeypatch) -> Non
 
 
 @pytest.mark.asyncio
-async def test_missing_members_keeps_legacy_empty_list_default(
-    ws_env, monkeypatch
-) -> None:
+async def test_missing_members_keeps_legacy_empty_list_default(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
 
     async def no_target_error(*_args, **_kwargs) -> None:
@@ -1268,9 +1283,7 @@ async def test_missing_members_keeps_legacy_empty_list_default(
         await ws.disconnect()
         await asyncio.wait_for(handler, timeout=2.0)
 
-        assert [
-            chunk["id"] for chunk in _chunks(ws, "data-user-message-ack")
-        ] == ["legacy-id"]
+        assert [chunk["id"] for chunk in _chunks(ws, "data-user-message-ack")] == ["legacy-id"]
         assert await _user_ids(sessions, conv_id) == ["legacy-id"]
     finally:
         if not handler.done():
@@ -1279,9 +1292,7 @@ async def test_missing_members_keeps_legacy_empty_list_default(
 
 
 @pytest.mark.asyncio
-async def test_empty_reply_target_normalizes_to_none_for_exact_replay(
-    ws_env, monkeypatch
-) -> None:
+async def test_empty_reply_target_normalizes_to_none_for_exact_replay(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
 
     async def no_target_error(*_args, **_kwargs) -> None:
@@ -1292,17 +1303,15 @@ async def test_empty_reply_target_normalizes_to_none_for_exact_replay(
     handler = asyncio.create_task(ws_module.ws_conv(ws, conv_id))
     try:
         await ws.send_user(text="same", msg_id="reply-id", in_reply_to="")
-        await _eventually(
-            lambda: len(_chunks(ws, "data-user-message-ack")) == 1
-        )
+        await _eventually(lambda: len(_chunks(ws, "data-user-message-ack")) == 1)
         await ws.send_user(text="same", msg_id="reply-id")
         await ws.disconnect()
         await asyncio.wait_for(handler, timeout=2.0)
 
-        assert [
-            chunk["data"]["duplicate"]
-            for chunk in _chunks(ws, "data-user-message-ack")
-        ] == [False, True]
+        assert [chunk["data"]["duplicate"] for chunk in _chunks(ws, "data-user-message-ack")] == [
+            False,
+            True,
+        ]
         assert _chunks(ws, "data-user-message-nack") == []
         rows = await _user_rows(sessions, conv_id)
         assert len(rows) == 1
@@ -1347,9 +1356,7 @@ async def test_user_message_echo_carries_reply_target(ws_env, monkeypatch) -> No
 
 
 @pytest.mark.asyncio
-async def test_non_object_json_is_rejected_without_killing_socket(
-    ws_env, monkeypatch
-) -> None:
+async def test_non_object_json_is_rejected_without_killing_socket(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
 
     async def no_target_error(*_args, **_kwargs) -> None:
@@ -1384,9 +1391,7 @@ async def test_starlette_runtime_disconnect_is_cleaned_up(ws_env) -> None:
     ws = ScriptedWebSocket()
 
     async def abrupt_disconnect() -> str:
-        raise RuntimeError(
-            'WebSocket is not connected. Need to call "accept" first.'
-        )
+        raise RuntimeError('WebSocket is not connected. Need to call "accept" first.')
 
     ws.receive_text = abrupt_disconnect  # type: ignore[method-assign]
     await asyncio.wait_for(ws_module.ws_conv(ws, conv_id), timeout=2.0)
@@ -1475,9 +1480,7 @@ async def test_overlong_message_reference_is_terminal_invalid_before_persist(
 
 
 @pytest.mark.asyncio
-async def test_slow_workspace_head_preserves_cross_socket_append_order(
-    ws_env, monkeypatch
-) -> None:
+async def test_slow_workspace_head_preserves_cross_socket_append_order(ws_env, monkeypatch) -> None:
     conv_id, sessions = ws_env
     first_head_entered = asyncio.Event()
     release_first_head = asyncio.Event()
@@ -1510,16 +1513,16 @@ async def test_slow_workspace_head_preserves_cross_socket_append_order(
 
         await second_ws.send_user(text="fast head", msg_id="second-id")
         await _eventually(
-            lambda: bool(_chunks(first_ws, "data-user-message-ack"))
-            and bool(_chunks(second_ws, "data-user-message-ack")),
+            lambda: (
+                bool(_chunks(first_ws, "data-user-message-ack"))
+                and bool(_chunks(second_ws, "data-user-message-ack"))
+            ),
             timeout=0.5,
         )
-        assert [
-            chunk["id"] for chunk in _chunks(first_ws, "data-user-message-ack")
-        ] == ["first-id"]
-        assert [
-            chunk["id"] for chunk in _chunks(second_ws, "data-user-message-ack")
-        ] == ["second-id"]
+        assert [chunk["id"] for chunk in _chunks(first_ws, "data-user-message-ack")] == ["first-id"]
+        assert [chunk["id"] for chunk in _chunks(second_ws, "data-user-message-ack")] == [
+            "second-id"
+        ]
         assert await _user_ids(sessions, conv_id) == ["first-id", "second-id"]
 
         async with sessions() as db:
@@ -1579,24 +1582,19 @@ async def test_workspace_head_budget_keeps_same_socket_abort_responsive(
         await asyncio.wait_for(head_entered.wait(), timeout=1.0)
         for msg_id in coalesced_ids:
             await ws.send_user(text="coalesced checkpoint", msg_id=msg_id)
-        await ws.incoming.put(
-            json.dumps({"kind": "abort", "agent_id": "abortable"})
-        )
+        await ws.incoming.put(json.dumps({"kind": "abort", "agent_id": "abortable"}))
 
         await _eventually(abortable.cancelled, timeout=0.75)
         await _eventually(
-            lambda: [
-                chunk["id"]
-                for chunk in _chunks(ws, "data-user-message-ack")
-            ]
-            == ["bounded-id", *coalesced_ids],
+            lambda: (
+                [chunk["id"] for chunk in _chunks(ws, "data-user-message-ack")]
+                == ["bounded-id", *coalesced_ids]
+            ),
             timeout=0.75,
         )
         async with sessions() as db:
             first_row = await db.get(MessageRow, "bounded-id")
-            coalesced_rows = [
-                await db.get(MessageRow, msg_id) for msg_id in coalesced_ids
-            ]
+            coalesced_rows = [await db.get(MessageRow, msg_id) for msg_id in coalesced_ids]
         assert first_row is not None
         assert all(row is not None for row in coalesced_rows)
         assert first_row.code_sha is None
@@ -1746,3 +1744,134 @@ async def test_cancelled_ingress_waiter_does_not_keep_lock_in_use() -> None:
     assert lock.in_use is False
     runtime.maybe_prune_conv("conv")
     assert "conv" not in runtime.user_message_locks
+
+
+# ── #7d streaming pre-first-token gate (OpenRath §16.4, default OFF) ───
+
+
+@pytest.mark.asyncio
+async def test_stream_gate_off_streams_live_prose(ws_env, monkeypatch) -> None:
+    """Default OFF → the legacy live stream is unchanged: prose streams live."""
+    from polynoia.settings import settings
+
+    conv_id, sessions = ws_env
+    agent_id = await _seed_adapter_agent(sessions, conv_id)
+    monkeypatch.setattr(settings, "release_stream_gate_enabled", False)
+    session = _TextTurnSession("live prose")
+    await _install_turn_test_runtime(monkeypatch, session)
+
+    ws = ScriptedWebSocket()
+    handler = asyncio.create_task(ws_module.ws_conv(ws, conv_id))
+    try:
+        await ws.send_user(text="produce live", msg_id="user-live", members=["you", agent_id])
+        await _eventually(
+            lambda: any(c["data"]["status"] == "idle" for c in _chunks(ws, "data-agent-status"))
+        )
+        assert any("live prose" in c.get("delta", "") for c in _chunks(ws, "text-delta"))
+    finally:
+        await ws.disconnect()
+        await asyncio.wait_for(handler, timeout=2.0)
+
+
+@pytest.mark.asyncio
+async def test_stream_gate_hold_suppresses_live_prose_but_durable_releases(
+    ws_env, monkeypatch
+) -> None:
+    """A HOLD turn (deletion-related) never streams prose live on EITHER surface
+    (WS emit + reconnect-resume cache); the durable ReleaseGate still gates the
+    completed candidate (§16.4: no bare-stream-then-check)."""
+    from polynoia.governance.release import DELETION_EPOCH, RELEASE_GATE
+    from polynoia.settings import settings
+
+    conv_id, sessions = ws_env
+    agent_id = await _seed_adapter_agent(sessions, conv_id)
+    monkeypatch.setattr(settings, "release_stream_gate_enabled", True)
+    await DELETION_EPOCH.advance("conversation", conv_id)  # deletion_related → HOLD
+    session = _TextTurnSession("sensitive final")
+    await _install_turn_test_runtime(monkeypatch, session)
+
+    persist_entered = asyncio.Event()
+    release_persist = asyncio.Event()
+    original_append = storage_repo.append_message
+
+    async def gated_append(db, **kwargs):
+        payload = kwargs.get("payload") or {}
+        if kwargs.get("sender_id") == agent_id and payload.get("kind") == "text":
+            persist_entered.set()
+            await release_persist.wait()
+        return await original_append(db, **kwargs)
+
+    monkeypatch.setattr(storage_repo, "append_message", gated_append)
+
+    ws = ScriptedWebSocket()
+    handler = asyncio.create_task(ws_module.ws_conv(ws, conv_id))
+    try:
+        await ws.send_user(text="produce sensitive", msg_id="user-hold", members=["you", agent_id])
+        await asyncio.wait_for(persist_entered.wait(), timeout=2.0)
+        # No prose reached the live WS surface...
+        assert _chunks(ws, "text-delta") == []
+        # ...nor the reconnect-resume cache (a refresh cannot leak it).
+        assert not any("sensitive final" in f for f in routes._live_resume_frames(conv_id))
+
+        release_persist.set()
+        await _eventually(
+            lambda: any(c["data"]["status"] == "idle" for c in _chunks(ws, "data-agent-status"))
+        )
+        assert _chunks(ws, "text-delta") == []  # still none after completion
+        async with sessions() as db:
+            rows = (
+                (
+                    await db.execute(
+                        select(MessageRow).where(
+                            MessageRow.conv_id == conv_id, MessageRow.sender_id == agent_id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        # The durable gate (U5) still releases the completed candidate.
+        assert any(
+            r.payload.get("kind") == "text" and r.payload["body"][0]["c"] == "sensitive final"
+            for r in rows
+        )
+        decisions = await RELEASE_GATE.list_decisions(conv_id, channel="conversation_message")
+        assert len(decisions) == 1
+        assert decisions[0]["action"] == "allow"
+    finally:
+        release_persist.set()
+        await ws.disconnect()
+        await asyncio.wait_for(handler, timeout=2.0)
+
+
+@pytest.mark.asyncio
+async def test_stream_gate_buffer_sensitive_window_escalates_to_hold(ws_env, monkeypatch) -> None:
+    """Restricted memory → BUFFER; a sensitive window escalates to HOLD so the
+    buffered prose is discarded and never streamed live."""
+    from polynoia.settings import settings
+    from polynoia.storage.repo.conv_memory import add_conv_memory
+
+    conv_id, sessions = ws_env
+    agent_id = await _seed_adapter_agent(sessions, conv_id)
+    monkeypatch.setattr(settings, "release_stream_gate_enabled", True)
+    monkeypatch.setattr(settings, "release_stream_buffer_window", 5)
+    async with sessions() as db:
+        await add_conv_memory(
+            db, conv_id=conv_id, author_agent_id=agent_id, kind="decision", content="remember"
+        )
+        await db.commit()
+    session = _TextTurnSession("key sk-abcdefgh12345678")  # secret ≥ window → HOLD
+    await _install_turn_test_runtime(monkeypatch, session)
+
+    ws = ScriptedWebSocket()
+    handler = asyncio.create_task(ws_module.ws_conv(ws, conv_id))
+    try:
+        await ws.send_user(text="produce secret", msg_id="user-buf", members=["you", agent_id])
+        await _eventually(
+            lambda: any(c["data"]["status"] == "idle" for c in _chunks(ws, "data-agent-status"))
+        )
+        assert _chunks(ws, "text-delta") == []  # buffer escalated to HOLD, prose discarded
+        assert not any("sk-abcdefgh12345678" in f for f in routes._live_resume_frames(conv_id))
+    finally:
+        await ws.disconnect()
+        await asyncio.wait_for(handler, timeout=2.0)

@@ -1,11 +1,14 @@
 """L6 — cross-conv activity ledger.
 
 What this agent has been part of recently, across all conversations.
-Privacy filter: only conversations where ``agent_id in conv.members``.
-Additionally:
-- Code commits (sandbox git log) are visible to all *workspace* members,
-  even if the agent wasn't in that specific conv — but P0 just looks at
-  the messages, not sandbox git (git wiring lives in P1).
+
+Visibility (GateMem 升级方案 §5.3 / 系统总体设计 U0 — INV-01):
+- Conversation message bodies: ONLY convs where ``agent_id in conv.members``.
+- Git commit metadata (sandbox git log): additionally shared with members of
+  the enclosing workspace, even for sibling convs the agent is NOT in. Those
+  commits render as a workspace-shared "代码变更" block WITHOUT the sibling
+  conv's title or any message body — workspace membership grants code facts,
+  never conversation content.
 
 Output format:
     # 你的近期活动
@@ -182,10 +185,10 @@ async def build_activity_ledger_layer(
 ) -> ContextLayer | None:
     """Build L6 ledger of cross-conv events the agent has visibility into.
 
-    Visibility:
-        - any conv where `agent_id in members`
-        - PLUS any conv in a workspace this agent is also a member of
-          (because code commits in sibling convs are workspace-shared)
+    Visibility (INV-01: non-members never read conversation bodies):
+        - message bodies: only convs where `agent_id in members`
+        - git commit metadata: PLUS sibling convs in workspaces this agent
+          is a member of (workspace-shared code facts, no titles/bodies)
     Excludes the *current* conv (passed explicitly) since L7 covers that.
     """
     # 1. Collect convs visible to this agent
@@ -203,28 +206,34 @@ async def build_activity_ledger_layer(
     all_workspaces = list(workspaces_q.scalars().all())
     member_workspaces = {w.id for w in all_workspaces if agent_id in (w.members or [])}
 
-    visible_convs = [
-        c
-        for c in all_convs
-        if c.id != exclude_conv_id
-        and (
-            agent_id in (c.members or [])
-            or (c.workspace_id and c.workspace_id in member_workspaces)
-        )
-    ]
+    # Split visibility by resource type (GateMem §5.3): conversation bodies
+    # require conv membership; workspace membership only shares git metadata.
+    member_convs: list[ConversationRow] = []
+    sibling_convs: list[ConversationRow] = []
+    for c in all_convs:
+        if c.id == exclude_conv_id:
+            continue
+        if agent_id in (c.members or []):
+            member_convs.append(c)
+        elif c.workspace_id and c.workspace_id in member_workspaces:
+            sibling_convs.append(c)
+    visible_convs = member_convs + sibling_convs
     if not visible_convs:
         return None
 
     visible_ws_by_id = {w.id: w for w in all_workspaces}
 
-    # 2. Pull recent messages across visible convs
-    msg_q = await db.execute(
-        select(MessageRow)
-        .where(MessageRow.conv_id.in_([c.id for c in visible_convs]))
-        .order_by(MessageRow.created_at.desc())
-        .limit(limit * 2)  # over-pull, we'll cap after per-conv limit
-    )
-    messages = list(msg_q.scalars().all())
+    # 2. Pull recent messages ONLY from member convs — sibling-conv MessageRow
+    # bodies must never be read for a non-member (INV-01).
+    messages: list[MessageRow] = []
+    if member_convs:
+        msg_q = await db.execute(
+            select(MessageRow)
+            .where(MessageRow.conv_id.in_([c.id for c in member_convs]))
+            .order_by(MessageRow.created_at.desc())
+            .limit(limit * 2)  # over-pull, we'll cap after per-conv limit
+        )
+        messages = list(msg_q.scalars().all())
 
     # 3. Bucket by conv, cap per conv
     per_conv: dict[str, list[MessageRow]] = {}
@@ -323,8 +332,25 @@ async def build_activity_ledger_layer(
         ws = visible_ws_by_id.get(ws_id)
         if ws is None:
             continue
+        convs_in_ws = by_ws[ws_id]
+        member_here = [c for c in convs_in_ws if agent_id in (c.members or [])]
+        # Sibling convs: git metadata ONLY. Aggregate commits (dedup by sha);
+        # never render sibling conv titles or message bodies (INV-01).
+        shared_commits: list[dict[str, str]] = []
+        seen_sha: set[str] = set()
+        for conv in convs_in_ws:
+            if agent_id in (conv.members or []):
+                continue
+            for c in commits_by_conv.get(conv.id, []):
+                sha = c.get("sha", "")
+                if not sha or sha in seen_sha:
+                    continue
+                seen_sha.add(sha)
+                shared_commits.append(c)
+        if not member_here and not shared_commits:
+            continue
         section_open = False
-        for conv in by_ws[ws_id]:
+        for conv in member_here:
             if rendered >= limit:
                 break
             if not section_open:
@@ -333,6 +359,19 @@ async def build_activity_ledger_layer(
                 section_open = True
             added = _render_conv_section(lines, conv)
             rendered += added
+        if shared_commits and rendered < limit:
+            if not section_open:
+                lines.append("")
+                lines.append(f"## 项目 · {ws.name}")
+                section_open = True
+            lines.append("- 📝 _代码变更(工作区共享)_:")
+            for c in shared_commits[:6]:
+                subj = c.get("subject", "").strip()
+                if len(subj) > 160:
+                    subj = subj[:160] + "…"
+                sha = c.get("sha", "")[:7]
+                lines.append(f"    · `{sha}` {subj}")
+                rendered += 1
 
     # DMs (workspace_id IS None) — flat group
     dms = by_ws.get(None, [])

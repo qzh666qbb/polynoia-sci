@@ -3,8 +3,9 @@
 Validates the visibility model:
   · L1 identity always present
   · L2 briefs include workspaces this agent belongs to, exclude others
-  · L3 ledger surfaces messages from convs this agent is a member of OR
-    in workspaces this agent belongs to (sibling-conv code visibility);
+  · L3 ledger surfaces message bodies ONLY from convs this agent is a
+    member of; workspace membership additionally shares git commit
+    metadata from sibling convs (no titles/bodies — INV-01);
     explicitly skips the current conv (L4 covers it)
   · L4 history pulls the rolling window of current conv only
   · Two contacts on the same adapter (1A: independent personas) get
@@ -321,9 +322,11 @@ async def test_activity_ledger_respects_conv_membership(clean_db) -> None:
 
 
 @pytest.mark.asyncio
-async def test_workspace_sibling_conv_visible(clean_db) -> None:
-    """A is in workspace W. Even if A isn't in sibling conv X in W,
-    X's content is visible (because W-shared code/activity)."""
+async def test_workspace_sibling_conv_body_hidden(clean_db) -> None:
+    """INV-01 (GateMem §5.3 / 系统总体设计 U0): workspace membership shares
+    git metadata, NOT sibling conversation bodies or titles. Alice is in
+    workspace W but not in Bob's sibling conv — she must not see its content.
+    (Flipped from the pre-U0 rule that leaked sibling bodies.)"""
     alice = await _seed_agent("Alice")
     bob = await _seed_agent("Bob")
     w = await _seed_workspace("共享项目", members=["you", alice.id, bob.id])
@@ -345,8 +348,9 @@ async def test_workspace_sibling_conv_visible(clean_db) -> None:
             db, agent_id=alice.id, conv_id=main.id, user_text="状态如何"
         )
 
-    # Bob's sibling-conv work IS visible to Alice because they share workspace
-    assert "改了 server/auth.py" in prompt
+    # Bob's sibling-conv body and title must NOT leak to Alice
+    assert "改了 server/auth.py" not in prompt
+    assert "Bob 单独搞事的子对话" not in prompt
 
 
 @pytest.mark.asyncio
@@ -470,6 +474,9 @@ async def test_ledger_surfaces_git_commits(clean_db, monkeypatch, tmp_path) -> N
     # The commit subject from Bob's sandbox should appear in Alice's ledger
     assert "Bob: add JWT auth middleware" in prompt
     assert "📝" in prompt  # the 代码变更 section marker
+    # …but Bob's sibling-conv message body must NOT (INV-01: git metadata
+    # is workspace-shared, conversation content is not).
+    assert "我准备改文件" not in prompt
 
 
 @pytest.mark.asyncio

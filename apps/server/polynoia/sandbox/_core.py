@@ -587,6 +587,34 @@ class Sandbox:
         return sandbox
 
     @classmethod
+    async def workspace_worktree_path(
+        cls, *, workspace_id: str, conv_id: str, agent_id: str
+    ) -> Path:
+        """Resolve the (agent, conv) worktree path WITHOUT creating anything.
+
+        Returns the registered path when the worktree already exists (including
+        legacy suffix-only paths), else the canonical path
+        ``create_workspace_sandbox`` will use. Used by the SandboxBinding
+        observer to record the execution target at turn start.
+        """
+        ws_root = workspace_root_for(workspace_id)
+        canonical = _worktree_dir_for(ws_root, agent_id, conv_id)
+        if not (ws_root / ".git").exists():
+            return canonical
+        branch = f"agent/{agent_id}/conv-{conv_id}"
+        scratch = cls(root=ws_root, conv_id=f"_workspace_{workspace_id}")
+        rc, listing, _err = await scratch._run(["git", "worktree", "list", "--porcelain"])
+        if rc != 0:
+            return canonical
+        current_path: Path | None = None
+        for line in listing.splitlines():
+            if line.startswith("worktree "):
+                current_path = Path(line.removeprefix("worktree "))
+            elif line == f"branch refs/heads/{branch}" and current_path is not None:
+                return current_path
+        return canonical
+
+    @classmethod
     async def reset_worktree_to_main(
         cls, *, workspace_id: str, conv_id: str, agent_id: str
     ) -> bool:

@@ -371,6 +371,12 @@ class AdapterPool:
                 system_prompt = f"{system_prompt}{mode_banner}"
 
             skill_names = [s.name for s in (agent.skills or []) if s.name]
+            # U1: governance fields join the bootstrap fingerprint so a binding
+            # cannot resume across a governance change (principal / policy /
+            # grant / membership / deletion epoch). Membership change → new hash
+            # → rebuild with a fresh authorized projection (§36.2, §10.6).
+            from polynoia.governance.fingerprint import governance_fingerprint_fields
+
             fingerprint = hashlib.sha256(
                 json.dumps(
                     {
@@ -386,6 +392,7 @@ class AdapterPool:
                         # semantics change. Old detached ACP sessions must not
                         # resume with the pre-ledger, unescaped Memory prompt.
                         "policy": "stateful-acp-memory-ledger-v2",
+                        **governance_fingerprint_fields(agent_id=agent_id, conv=conv),
                     },
                     ensure_ascii=False,
                     sort_keys=True,

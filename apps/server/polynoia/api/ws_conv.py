@@ -656,15 +656,32 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
             _need_continue = bool(reg.get("need_continue"))
             _phase_n = _conv_continue_phases.get(conv_id, 0)
             _allow_dispatch = _need_continue and _phase_n < _MAX_CONTINUE_PHASES
+            # Cost ceiling (spec 19.2): a frozen batch budget overrides auto-advance.
+            # When a cap is hit, force convergence and ask the user (stop / top-up)
+            # instead of silently dispatching the next phase. Wall-clock + run count
+            # are metered for every adapter, so this works even without token usage.
+            _budget_stop = False
+            _budget_detail: dict | None = None
+            if _allow_dispatch:
+                from polynoia.runtime import budget as _budget
+
+                _bchk = await _budget.check(conv_id)
+                if _bchk.get("active") and _bchk.get("exhausted"):
+                    _allow_dispatch = False
+                    _budget_stop = True
+                    _budget_detail = _bchk
+                    await _budget.mark_notified(conv_id)
             # Unified gating: summon the orchestrator's wrap-up when there's
             # something to do — a presentable deliverable, a merge conflict, a
-            # failed sub-task, a merge error, OR an unfinished multi-phase plan.
+            # failed sub-task, a merge error, an unfinished multi-phase plan, OR a
+            # budget stop (which MUST ask the user, never silently end).
             if not (
                 drain.deliverables
                 or drain.conflicted
                 or failed_n
                 or merge_failed
                 or _allow_dispatch
+                or _budget_stop
             ):
                 log.info(
                     "burst %s: clean, nothing to present/resolve/continue → no summary",
@@ -725,7 +742,30 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                 '"kind":"web"},{"url":"http://127.0.0.1:8000/docs",'
                 '"label":"查看 API","kind":"api"}], message="前后端已启动")`。'
             )
-            if _allow_dispatch:
+            if _budget_stop:
+                # Budget exhausted → forced convergence. The orchestrator must
+                # report consumption and ask the user (stop / approve a top-up);
+                # it may NOT dispatch this turn (suppress_dispatch below).
+                _b = _budget_detail or {}
+                _used = _b.get("used", {})
+                _rem = _b.get("remaining", {})
+                _caps = _b.get("caps", {})
+                nudge = (
+                    "上面这批并行子任务已结束"
+                    f"({done_n} 成功" + (f"、{failed_n} 失败" if failed_n else "") + ")。"
+                    "\n\n# 预算耗尽（强制收敛）\n"
+                    f"本批次预算（{_b.get('scope') or '未命名'}）已触顶：{_b.get('reason')}。"
+                    f"已耗 token={_used.get('tokens', 0)}（上限 {_caps.get('token_cap', 0)}）、"
+                    f"算力时长={_used.get('wall_clock_s', 0)}s（上限 {_caps.get('wall_clock_cap_s', 0)}s）、"
+                    f"run 数={_used.get('runs', 0)}（上限 {_caps.get('run_cap', 0)}）；"
+                    f"剩余 token={_rem.get('tokens')}、时长={_rem.get('wall_clock_s')}s、run={_rem.get('runs')}"
+                    "（上限 0=该项不限，剩余 None=不限）。\n"
+                    "**不要再调 dispatch 派活。** 先用 1-2 句向用户说明预算已耗尽与当前进度，"
+                    "然后**立即调 `ask_user`** 问用户如何继续，选项至少包含："
+                    "① 停止并收尾汇总；② 批准追加预算（请用户给出追加额度；批准后由用户在预算面板/API 追加，"
+                    "再发一条消息让你继续推进）。把已耗/剩余如实写进问题，不要替用户决定追加。"
+                )
+            elif _allow_dispatch:
                 # Verify-AND-advance turn: the plan isn't done, so this turn may
                 # dispatch the next phase (suppress_dispatch lifted below).
                 nudge = (
@@ -753,7 +793,7 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
             log.info(
                 "burst %s: spawning %s turn for orchestrator %s",
                 tp_id,
-                "advance" if _allow_dispatch else "summary",
+                "budget-stop" if _budget_stop else ("advance" if _allow_dispatch else "summary"),
                 orch_id,
             )
             _spawn_turn(
@@ -1661,6 +1701,19 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                     await Sandbox.reset_worktree_to_main(
                         workspace_id=_sws, conv_id=conv_id, agent_id=agent_id
                     )
+                if _sws:
+                    # SandboxBinding lifecycle (§9.8): record this turn's
+                    # Run/Branch → worktree binding so recovery can verify the
+                    # execution target. Bypass-isolated inside the helper.
+                    from polynoia.runtime.bindings import observe_turn_binding
+
+                    await observe_turn_binding(
+                        conv_id,
+                        agent_id,
+                        turn_id,
+                        workspace_id=_sws,
+                        base_commit_sha=_start_commit_sha,
+                    )
             sandbox = await Sandbox.create(conv_id)
             # The Harness owns its live model context. AdapterPool injects the
             # identity/rules/recovery snapshot once when it creates the cached
@@ -1668,6 +1721,19 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
             # new input. Conversation Stream remains the durable fact source,
             # but is not replayed into an already-stateful ACP session.
             prompt = text
+
+            # U7 next_turn safe point (§16.3): queued user guidance targeted at
+            # THIS agent is injected into the prompt BEFORE the adapter sees it.
+            # Fully isolated — an intervention-path failure never breaks the
+            # legacy turn (kill switch: mediator_intervention_enabled).
+            _u7_delivered: list[str] = []
+            with suppress(Exception):
+                from polynoia.mediation.intervention import INTERVENTIONS
+
+                _u7_receipts = await INTERVENTIONS.deliver_next_turn(conv_id, agent_id, turn_id)
+                if _u7_receipts:
+                    prompt = "\n\n".join(r.guidance_text for r in _u7_receipts) + "\n\n" + prompt
+                    _u7_delivered = [r.intervention_id for r in _u7_receipts]
 
             # Vision: attach the user's unanswered image attachments as real
             # image blocks so the agent SEES them (history only carries the
@@ -1968,6 +2034,15 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                             turn_id=turn_id,
                         )
                         cur_phase: str | None = None
+                        # #7d additive streaming release gate (default OFF → None →
+                        # legacy live emit + resume note, byte-for-byte unchanged).
+                        from polynoia.governance.stream_gate import build_stream_controller
+
+                        stream_ctrl = await build_stream_controller(conv_id=conv_id)
+                        if stream_ctrl is not None:
+                            stream_ctrl.bind(
+                                emit, lambda frame: _live_note_chunk(conv_id, agent_id, frame)
+                            )
                         # Wait on ONE persistent __anext__() task per chunk via
                         # asyncio.wait (NOT wait_for): wait_for cancels the inner
                         # coroutine on timeout, which finishes the generator, so
@@ -2057,6 +2132,18 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                                 break
                             finally:
                                 anext_task = None
+                            # U7 receipt (§16.2 phase 2): the first adapter chunk
+                            # proves the worker received the injected prompt.
+                            # Acknowledge once; a crash before this point leaves
+                            # the intervention injected → recovery fails it after
+                            # the receipt timeout (never auto-re-injects).
+                            if _u7_delivered:
+                                _u7_ids, _u7_delivered = _u7_delivered, []
+                                with suppress(Exception):
+                                    from polynoia.mediation.intervention import INTERVENTIONS
+
+                                    for _iv_id in _u7_ids:
+                                        await INTERVENTIONS.acknowledge(_iv_id, turn_id=turn_id)
                             # First chunk of this (re)try arrived → the backend is
                             # demonstrably no longer hung, so the "无响应,自动重试中"
                             # notice is stale. Drop it NOW, not at turn-end: an
@@ -2144,7 +2231,8 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                                 discussion_id,
                                 tag_discussion_data_cards=not finalize_discussion,
                             )
-                            _live_note_chunk(conv_id, agent_id, chunk)
+                            if stream_ctrl is None or stream_ctrl.allows_live(chunk_payload):
+                                _live_note_chunk(conv_id, agent_id, chunk)
                             # Only REAL content (text/reasoning/tool deltas or a
                             # data-* card) counts as "produced" — a bare envelope
                             # frame (start/finish/part-start) does NOT, so a 429 that
@@ -2152,8 +2240,13 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                             # empty start bubble is suppressed client-side, no dup).
                             if _chunk_has_real_output(chunk_payload):
                                 produced = True
-                            await emit(chunk)
+                            if stream_ctrl is None:
+                                await emit(chunk)
+                            else:
+                                await stream_ctrl.emit(chunk, chunk_payload)
                         _release_tool_emit_lock()
+                        if stream_ctrl is not None:
+                            await stream_ctrl.flush()
                         # A stream that ended cleanly but produced ZERO chunks is
                         # almost always a stale pooled session (the SDK subprocess
                         # died between uses) that yields an empty turn instead of
@@ -2557,15 +2650,52 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                                 )
                             )
                     if full_text:
-                        payload = _stamp_turn(
-                            {"kind": "text", "body": [{"t": "p", "c": full_text}]}
+                        # U5 ReleaseGate (§17): the durable final text is a
+                        # conv-scoped message released to the local human owner.
+                        # The decision + audit event share this persist transaction
+                        # (§17.5); an unauthorized candidate is never appended.
+                        # Normal flow ALLOWs (owner recipient) → hot path unchanged.
+                        from types import SimpleNamespace
+
+                        from polynoia.governance.memory import PURPOSE_WORK, conv_membership_roles
+                        from polynoia.governance.policy import Resource
+                        from polynoia.governance.principals import (
+                            agent_principal_id,
+                            default_local_human_principal,
                         )
-                        _persisted_text_msg_id = await storage_repo.append_message(
-                            _persist_db,
+                        from polynoia.governance.release import RELEASE_GATE
+
+                        _recipient = default_local_human_principal()
+                        _text_ref = f"{conv_id}:{turn_id}:final_text"
+                        _decision = await RELEASE_GATE.evaluate(
+                            channel="conversation_message",
+                            principal=_recipient,
+                            purpose=PURPOSE_WORK,
+                            candidate_ref=_text_ref,
+                            resource=Resource(
+                                resource_type="message",
+                                resource_id=_text_ref,
+                                conv_id=conv_id,
+                                owner_principal_id=agent_principal_id(agent_id),
+                            ),
                             conv_id=conv_id,
-                            sender_id=agent_id,
-                            payload=payload,
+                            candidate_content=full_text,
+                            roles=conv_membership_roles(SimpleNamespace(id=conv_id), _recipient),
+                            session=_persist_db,
                         )
+                        _text = full_text
+                        if _decision.action == "redact" and isinstance(
+                            _decision.redacted_content, str
+                        ):
+                            _text = _decision.redacted_content
+                        payload = _stamp_turn({"kind": "text", "body": [{"t": "p", "c": _text}]})
+                        if _decision.released:
+                            _persisted_text_msg_id = await storage_repo.append_message(
+                                _persist_db,
+                                conv_id=conv_id,
+                                sender_id=agent_id,
+                                payload=payload,
+                            )
                     _closed_terms = await storage_repo.finish_stale_blocking_processes(
                         _persist_db, conv_id=conv_id, agent_id=agent_id
                     )
@@ -3834,6 +3964,90 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                 ),
             )
 
+    # ── Retry / resume shared core ──────────────────────────────
+    async def _replay_turn(prior_turn) -> str | None:
+        """Re-drive one terminal Polynoia turn through the real adapter.
+
+        Shared by the ``retry_turn`` protocol op and the recovery resume
+        driver — one execution path, never a synthetic user message. Returns
+        None on success, else a failure reason code.
+        """
+        if prior_turn.status == "running":
+            return "turn_still_running"
+        turn_input = prior_turn.input_json or {}
+        retry_text = str(turn_input.get("text") or "")
+        if not retry_text:
+            return "turn_input_missing"
+        retry_user_message_id = prior_turn.user_message_id
+        retry_ancestor = prior_turn
+        seen_turn_ids = {prior_turn.id}
+        while (
+            retry_user_message_id is None
+            and retry_ancestor.retry_of_turn_id
+            and retry_ancestor.retry_of_turn_id not in seen_turn_ids
+        ):
+            seen_turn_ids.add(retry_ancestor.retry_of_turn_id)
+            parent_retry = await storage_repo.get_polynoia_turn(
+                retry_ancestor.retry_of_turn_id
+            )
+            if parent_retry is None or parent_retry.conv_id != conv_id:
+                break
+            retry_ancestor = parent_retry
+            retry_user_message_id = parent_retry.user_message_id
+        await get_pool().close_session(prior_turn.agent_id, conv_id)
+        next_turn_id = f"turn-{uuid.uuid4().hex[:12]}"
+        _spawn_dispatcher(
+            conv_id,
+            run_adapter_turn(
+                prior_turn.agent_id,
+                retry_text,
+                depth=int(turn_input.get("depth") or 0),
+                parent_agent_id=turn_input.get("parent_agent_id"),
+                suppress_dispatch=bool(turn_input.get("suppress_dispatch", False)),
+                is_dispatcher=bool(turn_input.get("is_dispatcher", False)),
+                turn_id_override=next_turn_id,
+                user_message_id=retry_user_message_id,
+                retry_of_turn_id=prior_turn.id,
+                parent_turn_id=prior_turn.parent_turn_id,
+            ),
+        )
+        return None
+
+    async def _drive_pending_resumes() -> None:
+        """Consume durable recovery resume intents (§13.4 live integration).
+
+        A recovered Run whose worker died left an intent; now that a client is
+        attached, re-drive the orphaned turn through the SAME retry primitive.
+        The claim is an atomic CAS — two tabs racing here drive exactly once.
+        Flag-gated + fully isolated: never breaks the WS session.
+        """
+        from polynoia.runtime.resume import (
+            claim_resume,
+            pending_resumes,
+            resume_target_turn,
+        )
+        from polynoia.settings import settings as _settings
+
+        if not getattr(_settings, "runtime_resume_enabled", True):
+            return
+        for run in await pending_resumes(conv_id):
+            prior_turn = await resume_target_turn(run.id)
+            if prior_turn is None or prior_turn.conv_id != conv_id:
+                continue
+            if not await claim_resume(run.id):
+                continue  # another connection already claimed it
+            reason = await _replay_turn(prior_turn)
+            if reason is not None:
+                log.info(
+                    "resume skipped run=%s turn=%s reason=%s",
+                    run.id,
+                    prior_turn.id,
+                    reason,
+                )
+
+    with suppress(Exception):
+        await _drive_pending_resumes()
+
     # ── Main receive loop ───────────────────────────────────────
     try:
         while True:
@@ -3879,6 +4093,10 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                 continue
 
             if kind == "agent_status_query":
+                # Also a resume checkpoint: recovery may have left an intent
+                # while this connection was already open (claim CAS dedupes).
+                with suppress(Exception):
+                    await _drive_pending_resumes()
                 # Best-effort snapshot for newly-connected clients
                 for agent_id, t in agent_tasks.items():
                     status = "idle"
@@ -3915,61 +4133,19 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                         retryable=False,
                     )
                     continue
-                if prior_turn.status == "running":
+                reason = await _replay_turn(prior_turn)
+                if reason is not None:
                     await _persist_and_emit_error(
                         emit,
                         conv_id=conv_id,
                         sender_id="system",
-                        message="该 Polynoia turn 仍在运行,不能重复启动。",
-                        reason="turn_still_running",
+                        message={
+                            "turn_still_running": "该 Polynoia turn 仍在运行,不能重复启动。",
+                            "turn_input_missing": "该 Polynoia turn 没有可重放的输入。",
+                        }[reason],
+                        reason=reason,
                         retryable=False,
                     )
-                    continue
-                turn_input = prior_turn.input_json or {}
-                retry_text = str(turn_input.get("text") or "")
-                if not retry_text:
-                    await _persist_and_emit_error(
-                        emit,
-                        conv_id=conv_id,
-                        sender_id="system",
-                        message="该 Polynoia turn 没有可重放的输入。",
-                        reason="turn_input_missing",
-                        retryable=False,
-                    )
-                    continue
-                retry_user_message_id = prior_turn.user_message_id
-                retry_ancestor = prior_turn
-                seen_turn_ids = {prior_turn.id}
-                while (
-                    retry_user_message_id is None
-                    and retry_ancestor.retry_of_turn_id
-                    and retry_ancestor.retry_of_turn_id not in seen_turn_ids
-                ):
-                    seen_turn_ids.add(retry_ancestor.retry_of_turn_id)
-                    parent_retry = await storage_repo.get_polynoia_turn(
-                        retry_ancestor.retry_of_turn_id
-                    )
-                    if parent_retry is None or parent_retry.conv_id != conv_id:
-                        break
-                    retry_ancestor = parent_retry
-                    retry_user_message_id = parent_retry.user_message_id
-                await get_pool().close_session(prior_turn.agent_id, conv_id)
-                next_turn_id = f"turn-{uuid.uuid4().hex[:12]}"
-                _spawn_dispatcher(
-                    conv_id,
-                    run_adapter_turn(
-                        prior_turn.agent_id,
-                        retry_text,
-                        depth=int(turn_input.get("depth") or 0),
-                        parent_agent_id=turn_input.get("parent_agent_id"),
-                        suppress_dispatch=bool(turn_input.get("suppress_dispatch", False)),
-                        is_dispatcher=bool(turn_input.get("is_dispatcher", False)),
-                        turn_id_override=next_turn_id,
-                        user_message_id=retry_user_message_id,
-                        retry_of_turn_id=prior_turn.id,
-                        parent_turn_id=prior_turn.parent_turn_id,
-                    ),
-                )
                 continue
 
             if kind == "user_message":

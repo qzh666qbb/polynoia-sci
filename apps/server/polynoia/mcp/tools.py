@@ -32,6 +32,7 @@ import httpx
 from mcp.types import Tool, ToolAnnotations
 
 from polynoia.approval_policy import sensitive_path
+from polynoia.research.ai_disclosure import SIDECAR_NAME, build_disclosure, render_sidecar
 from polynoia.sandbox import Sandbox
 
 log = logging.getLogger(__name__)
@@ -1807,6 +1808,517 @@ class _RecallTool(_ToolBase):
         )
 
 
+class _SearchLiteratureTool(_ToolBase):
+    name = "search_literature"
+    is_concurrent_safe = True  # read-only semantic query over the paper index
+    description = (
+        "Semantic search (RAG) over the project's literature library. Returns the "
+        "most relevant paper passages with title, authors, year, page number and "
+        "a cosine relevance score. When an evidence model is configured, hits also "
+        "carry a model-judged relevance_score (0-1) and a grounded evidence_summary "
+        "(RCS-style) — prefer high-relevance evidence blocks when writing. Use it "
+        "to GROUND literature reviews, related-work sections and answers in the "
+        "actual uploaded papers before writing. Every empirical claim you write "
+        "should bind to a hit's chunk_id (evidence block = paper + page + chunk); "
+        "cite title + page, and mark unsupported claims [待补证据]. Set "
+        "detect_contradictions=true for an optional conflicting-evidence pass. "
+        "Searches the current project by default; set all_projects=true for the "
+        "whole library. Requires a built vector index (literature view → RAG "
+        "settings); if the response says the index is empty or stale, tell the "
+        "user to upload papers / rebuild it."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": (
+                    "Natural-language question or topic, e.g. 'how does "
+                    "self-attention replace recurrence'. Match the papers' language."
+                ),
+            },
+            "top_k": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20,
+                "description": "Max passages to return (default 5).",
+            },
+            "all_projects": {
+                "type": "boolean",
+                "description": "Search every project's library, not just the current one.",
+            },
+            "with_evidence": {
+                "type": "boolean",
+                "description": (
+                    "Force evidence scoring/summaries on or off. Omit to annotate "
+                    "automatically when an evidence model is configured."
+                ),
+            },
+            "detect_contradictions": {
+                "type": "boolean",
+                "description": (
+                    "Also run the optional contradiction pass over the hits "
+                    "(requires a configured evidence model)."
+                ),
+            },
+        },
+        "required": ["query"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        query = (args.get("query") or "").strip()
+        if not query:
+            return {"kind": "error", "error": "query must be a non-empty string"}
+        top_k = min(max(int(args.get("top_k") or 5), 1), 20)
+        workspace_id: str | None = None
+        if not args.get("all_projects"):
+            conv = await _callback_server(
+                f"/api/conversations/{ctx.conv_id}", method="GET", label="search-literature"
+            )
+            if isinstance(conv, dict) and conv.get("kind") != "error":
+                workspace_id = conv.get("workspace_id")
+        payload: dict[str, Any] = {
+            "query": query,
+            "workspace_id": workspace_id,
+            "top_k": top_k,
+        }
+        if args.get("with_evidence") is not None:
+            payload["with_evidence"] = bool(args["with_evidence"])
+        if args.get("detect_contradictions"):
+            payload["detect_contradictions"] = True
+        result = await _callback_server(
+            "/api/research/search",
+            json=payload,
+            label="search-literature",
+        )
+        if isinstance(result, dict) and result.get("kind") == "error":
+            return result
+        hits = (result or {}).get("results", [])
+        out: dict[str, Any] = {
+            "kind": "literature_hits",
+            "count": len(hits),
+            "results": hits,
+            "evidence_enabled": bool((result or {}).get("evidence_enabled")),
+        }
+        if "contradictions" in (result or {}):
+            out["contradictions"] = result["contradictions"]
+            if result.get("contradictions_note"):
+                out["contradictions_note"] = result["contradictions_note"]
+        return out
+
+
+class _VerifyCitationsTool(_ToolBase):
+    name = "verify_citations"
+    is_concurrent_safe = True  # read-only external lookups (cached server-side)
+    description = (
+        "Verify that references REALLY exist before delivering any academic text. "
+        "Checks each citation against Crossref / Semantic Scholar: DOI path "
+        "(resolve + title/year/author match) with a bibliographic title-search "
+        "fallback for sources without DOI (humanities). Primary sources "
+        "(史料/访谈/档案, source_type='primary') are NOT force-fitted into DOI "
+        "lookup — they return manual_review with their provenance recorded. "
+        "Optionally pass inline_keys (citation keys actually used in the body) "
+        "to check body-vs-reference-list consistency. Verdicts: verified / "
+        "matched / mismatch / not_found / manual_review / error. Run this on "
+        "the final reference list; fix or flag every mismatch/not_found, and "
+        "surface manual_review items to the user. NEVER invent references."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "citations": {
+                "type": "array",
+                "maxItems": 50,
+                "description": "Reference list entries to verify.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "key": {
+                            "type": "string",
+                            "description": "Citation key used in the body (e.g. BibTeX key).",
+                        },
+                        "doi": {"type": "string"},
+                        "title": {"type": "string"},
+                        "authors": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Author names (family name last or 'Family, Given').",
+                        },
+                        "year": {"type": "integer"},
+                        "venue": {"type": "string"},
+                        "source_type": {
+                            "type": "string",
+                            "enum": ["secondary", "primary"],
+                            "description": "primary = 一手材料 (texts/archives/interviews).",
+                        },
+                        "provenance": {
+                            "type": "string",
+                            "description": "For primary sources: 版本/馆藏/访谈编号 etc.",
+                        },
+                    },
+                },
+            },
+            "inline_keys": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Citation keys actually cited in the body, for consistency check.",
+            },
+        },
+        "required": ["citations"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        cites = args.get("citations")
+        if not isinstance(cites, list) or not cites:
+            return {"kind": "error", "error": "citations must be a non-empty array"}
+        if len(cites) > 50:
+            return {"kind": "error", "error": "一次最多核验 50 条引用, 请分批"}
+        payload: dict[str, Any] = {"citations": cites}
+        if args.get("inline_keys") is not None:
+            payload["inline_keys"] = args["inline_keys"]
+        ctx.append_audit("citations.verify", {"count": len(cites)})
+        result = await _callback_server(
+            "/api/research/verify-citations", json=payload, label="verify-citations"
+        )
+        if isinstance(result, dict) and result.get("kind") == "error":
+            return result
+        return {"kind": "citation_verification", **(result or {})}
+
+
+class _SearchPapersTool(_ToolBase):
+    name = "search_papers"
+    is_concurrent_safe = True  # read-only external lookups
+    description = (
+        "Search EXTERNAL academic sources (arXiv / multi-source paper search / "
+        "the user's Zotero library) to complement search_literature (the local "
+        "library). Only sources the user has explicitly enabled are queried; "
+        "each result carries its source id, title, authors, year, DOI/URL and "
+        "abstract. Use it to discover candidate papers, then import/verify "
+        "before citing — external metadata is a lead, NOT verified evidence. "
+        "If no source is enabled the result says so; fall back to "
+        "search_literature and tell the user external search can be enabled in "
+        "research settings. NEVER cite a paper you only saw here without "
+        "verify_citations."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Search query (topic, keywords, or paper title).",
+            },
+            "limit": {
+                "type": "integer",
+                "description": "Max results per source (1-25, default 10).",
+            },
+            "sources": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["arxiv", "paper-search", "zotero"]},
+                "description": "Restrict to these sources (default: all enabled).",
+            },
+        },
+        "required": ["query"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return {"kind": "error", "error": "query is required"}
+        payload: dict[str, Any] = {"query": query}
+        if args.get("limit") is not None:
+            payload["limit"] = args["limit"]
+        if args.get("sources") is not None:
+            payload["sources"] = args["sources"]
+        ctx.append_audit("literature.search_external", {"query": query[:120]})
+        result = await _callback_server(
+            "/api/research/search-external", json=payload, label="search-external"
+        )
+        if isinstance(result, dict) and result.get("kind") == "error":
+            return result
+        return {"kind": "external_papers", **(result or {})}
+
+
+class _SetBudgetTool(_ToolBase):
+    name = "set_budget"
+    description = (
+        "Freeze a COMPUTE BUDGET ceiling for this conversation's current batch "
+        "(spec 19.2). Call it right after the user approves the budget at the "
+        "G6 gate, alongside freezing the batch contract — the budget IS part of "
+        "the contract. Caps: token_cap (total tokens), wall_clock_cap_s (ACTIVE "
+        "compute seconds, not idle human think-time), run_cap (number of agent "
+        "turns). 0 = unlimited for that dimension; set at least one positive "
+        "cap. When any cap is hit the platform STOPS auto-dispatching and forces "
+        "you to ask the user (stop / approve extra); a human top-up re-arms "
+        "advance. Consumption is ledgered per turn for the cost report. Setting "
+        "a budget RESETS usage to zero — set it once per batch, not mid-batch."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "scope": {
+                "type": "string",
+                "description": "What this budget covers, e.g. '消融批次A' / 'module:experiment'.",
+            },
+            "token_cap": {
+                "type": "integer",
+                "description": "Total token ceiling (0 = unlimited).",
+            },
+            "wall_clock_cap_s": {
+                "type": "integer",
+                "description": "Active compute seconds ceiling (0 = unlimited).",
+            },
+            "run_cap": {
+                "type": "integer",
+                "description": "Agent-turn count ceiling (0 = unlimited).",
+            },
+        },
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        def _cap(name: str) -> int:
+            try:
+                return max(int(args.get(name, 0)), 0)
+            except (TypeError, ValueError):
+                return 0
+
+        payload = {
+            "scope": str(args.get("scope") or "").strip(),
+            "token_cap": _cap("token_cap"),
+            "wall_clock_cap_s": _cap("wall_clock_cap_s"),
+            "run_cap": _cap("run_cap"),
+        }
+        if not any((payload["token_cap"], payload["wall_clock_cap_s"], payload["run_cap"])):
+            return {
+                "kind": "error",
+                "error": "set at least one positive cap (token_cap / wall_clock_cap_s / run_cap)",
+            }
+        ctx.append_audit("budget.set", dict(payload))
+        result = await _callback_server(
+            f"/api/conversations/{ctx.conv_id}/budget",
+            method="PUT",
+            json=payload,
+            label="set_budget",
+        )
+        if isinstance(result, dict) and result.get("kind") == "error":
+            return result
+        return {"kind": "budget_set", **(result or {})}
+
+
+class _GetBudgetTool(_ToolBase):
+    name = "get_budget"
+    is_concurrent_safe = True  # read-only budget status
+    description = (
+        "Read this conversation's COMPUTE BUDGET status: caps, consumed "
+        "(tokens / cost_usd / active wall-clock seconds / runs), remaining, and "
+        "the per-turn consumption ledger. Use it to report cost in the analysis "
+        "/ conclusion report (spec 14) or to check headroom before dispatching "
+        "another batch. Returns {active:false} when no budget is set."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {"type": "object", "properties": {}}
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        ctx.append_audit("budget.get", {})
+        result = await _callback_server(
+            f"/api/conversations/{ctx.conv_id}/budget",
+            method="GET",
+            label="get_budget",
+        )
+        if isinstance(result, dict) and result.get("kind") == "error":
+            return result
+        return {"kind": "budget", **(result or {})}
+
+
+class _SearchTemplatesTool(_ToolBase):
+    name = "search_templates"
+    is_concurrent_safe = True  # read-only match over the confirmed template library
+    description = (
+        "Search the VENUE TEMPLATE library (刊物模版库) for a frozen writing "
+        "template BEFORE drafting for a journal / conference / school. Matches "
+        "confirmed templates by ISSN (exact) → venue name/alias → semantic "
+        "fallback. The library is user-level GLOBAL: a template frozen in one "
+        "project is reusable in another with NO re-upload. Each hit carries id, "
+        "venue, year_edition, version, match_type, score and a year-mismatch "
+        "warning. EMPTY result = honest miss: tell the user no template exists "
+        "for this venue and guide them to upload one — NEVER silently substitute "
+        "a near venue. On a hit, present a T2 reuse card and ask_user before "
+        "applying; if year_edition differs from the target, surface the warning."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Venue name or alias, e.g. 'ACL' / 'NeurIPS' / '计算机学报'.",
+            },
+            "issn": {
+                "type": "string",
+                "description": "ISSN for exact matching (optional).",
+            },
+            "year_edition": {
+                "type": "string",
+                "description": "Target year edition, e.g. '2026' — mismatches raise a warning.",
+            },
+            "top_k": {
+                "type": "integer",
+                "description": "Max matches to return (1-20, default 5).",
+            },
+        },
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        query = str(args.get("query") or "").strip()
+        issn = str(args.get("issn") or "").strip()
+        if not query and not issn:
+            return {"kind": "error", "error": "query or issn is required"}
+        # Include this project's private templates alongside the global library.
+        workspace_id: str | None = None
+        conv = await _callback_server(
+            f"/api/conversations/{ctx.conv_id}", method="GET", label="search-templates"
+        )
+        if isinstance(conv, dict) and conv.get("kind") != "error":
+            workspace_id = conv.get("workspace_id")
+        params: dict[str, Any] = {
+            "q": query,
+            "workspace_id": workspace_id,
+            "top_k": min(max(int(args.get("top_k") or 5), 1), 20),
+        }
+        if issn:
+            params["issn"] = issn
+        if args.get("year_edition"):
+            params["year_edition"] = str(args["year_edition"])
+        params = {k: v for k, v in params.items() if v is not None}
+        ctx.append_audit("templates.search", {"query": query[:120], "issn": issn})
+        result = await _callback_server(
+            "/api/templates/search", method="GET", params=params, label="search-templates"
+        )
+        if isinstance(result, dict) and result.get("kind") == "error":
+            return result
+        matches = (result or {}).get("results", [])
+        return {"kind": "template_matches", "count": len(matches), "results": matches}
+
+
+class _GetTemplateTool(_ToolBase):
+    name = "get_template"
+    is_concurrent_safe = True  # read-only profile fetch
+    description = (
+        "Fetch a venue template's frozen PROFILE by id (from search_templates). "
+        "Returns profile_json (skeleton / hard limits / citation system / required "
+        "sections / render assets / review deltas / extraction metadata), the "
+        "on-disk profile.md path and the original-file list. Put the profile path "
+        "+ key hard constraints into the dispatch contract so writers follow the "
+        "venue rules; for a long profile reference the path rather than inlining "
+        "everything. Only CONFIRMED templates should feed a writing contract, and "
+        "reuse still requires a T2 ask_user approval."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "template_id": {
+                "type": "string",
+                "description": "Template id returned by search_templates.",
+            },
+        },
+        "required": ["template_id"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        template_id = str(args.get("template_id") or "").strip()
+        if not template_id:
+            return {"kind": "error", "error": "template_id is required"}
+        ctx.append_audit("templates.get", {"template_id": template_id})
+        result = await _callback_server(
+            f"/api/templates/{template_id}", method="GET", label="get-template"
+        )
+        if isinstance(result, dict) and result.get("kind") == "error":
+            return result
+        return {"kind": "template", **(result or {})}
+
+
+class _SaveTemplateTool(_ToolBase):
+    name = "save_template"
+    description = (
+        "Write or revise a venue template's extracted PROFILE and set it to DRAFT "
+        "(spec 08 §8.4). Call it after the template-extractor skill produces a "
+        "profile from an uploaded template. Pass template_id to revise an existing "
+        "draft (creates a NEW version), or omit it with venue_name to create a "
+        "profile-only entry. profile_json is the structured eight-block profile "
+        "(02 §2.4); profile_md is the human-readable version. NEVER fabricate "
+        "fields — mark unknowns 'unknown' and list open questions with evidence. "
+        "Saving does NOT freeze: a human must approve at T1, then confirm "
+        "(POST /api/templates/{id}/confirm) and remember(kind=decision). "
+        "Orchestrator / builder only."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "template_id": {
+                "type": "string",
+                "description": "Existing template id to revise (omit to create a new one).",
+            },
+            "venue_name": {"type": "string", "description": "Venue / journal / school name."},
+            "aliases": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Aliases / abbreviations for matching (e.g. 'ACL').",
+            },
+            "publisher": {"type": "string"},
+            "issn": {"type": "string"},
+            "template_type": {
+                "type": "string",
+                "enum": ["latex", "docx", "pdf-guideline", "sample-paper", "csl"],
+            },
+            "year_edition": {"type": "string", "description": "e.g. '2026' / '2025-06'."},
+            "profile_json": {
+                "type": "object",
+                "description": "Structured eight-block profile (02 §2.4).",
+            },
+            "profile_md": {
+                "type": "string",
+                "description": "Human-readable profile markdown.",
+            },
+        },
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        template_id = str(args.get("template_id") or "").strip()
+        payload: dict[str, Any] = {}
+        for key in (
+            "venue_name",
+            "aliases",
+            "publisher",
+            "issn",
+            "template_type",
+            "year_edition",
+            "profile_json",
+            "profile_md",
+        ):
+            if args.get(key) is not None:
+                payload[key] = args[key]
+        if not template_id and not str(payload.get("venue_name") or "").strip():
+            return {
+                "kind": "error",
+                "error": "template_id (revise) or venue_name (create) is required",
+            }
+        ctx.append_audit(
+            "templates.save",
+            {"template_id": template_id, "venue_name": str(payload.get("venue_name") or "")[:120]},
+        )
+        if template_id:
+            result = await _callback_server(
+                f"/api/templates/{template_id}",
+                method="PATCH",
+                json=payload,
+                label="save-template",
+            )
+        else:
+            result = await _callback_server(
+                "/api/templates", method="POST", json=payload, label="save-template"
+            )
+        if isinstance(result, dict) and result.get("kind") == "error":
+            return result
+        return {"kind": "template_saved", **(result or {})}
+
+
 class _ReportTool(_ToolBase):
     name = "report"
     description = (
@@ -2126,6 +2638,19 @@ class _PresentTool(_ToolBase):
                 "type": "string",
                 "description": "One-line note to the user shown above the entries (what was delivered)",
             },
+            "ai_disclosure": {
+                "description": (
+                    "AI-generation disclosure (blueprint §9). DEFAULT-ON for manuscript "
+                    "documents (.docx/.pdf/.tex/.md/.odt/.rtf): a disclosure record is "
+                    "attached to the panel and an AI-DISCLOSURE.md sidecar is written next "
+                    "to the files. Pass `false` to OPT OUT (e.g. presenting a README or "
+                    "non-manuscript doc). Pass an object to customize — notably "
+                    "`human_review`: {status:'approved'|'pending'|'rejected'|'unspecified', "
+                    "ref:'G14/W9 or decision id', note:'...'} — fill `approved`+`ref` from "
+                    "the final-approval ask_user gate when presenting the final manuscript. "
+                    "Also accepts `scope` and `note`. Omit for the default-on behavior."
+                ),
+            },
         },
     }
 
@@ -2165,6 +2690,14 @@ class _PresentTool(_ToolBase):
                 links.append(link)
         if not rels and not links:
             return {"error": "paths or links required"}
+        # AI-generation disclosure (blueprint §9, 默认开·可关). Compute from the
+        # ORIGINAL bundle; the sidecar is committed to the repo (travels with the
+        # export) but NOT added to `rels`, so the presented file list is unchanged.
+        disclosure = build_disclosure(
+            paths=rels,
+            agent_id=ctx.turn_agent_id or ctx.agent_id,
+            override=args.get("ai_disclosure"),
+        )
         # Verify each file exists in this agent's sandbox before showing.
         if rels:
             missing = [
@@ -2174,6 +2707,14 @@ class _PresentTool(_ToolBase):
             ]
             if missing:
                 return {"error": f"file not found: {', '.join(missing)}"}
+            # Write the disclosure sidecar BEFORE the commit so it rides into main
+            # alongside the manuscript (auditable, travels with the export). Never
+            # let a sidecar write failure break delivery.
+            if disclosure:
+                with contextlib.suppress(Exception):
+                    (ctx.sandbox.root / SIDECAR_NAME).write_text(
+                        render_sidecar(disclosure), encoding="utf-8"
+                    )
             # Capture in git BEFORE emitting cards. Untracked side-products (e.g. a
             # CSV produced via bash) would otherwise stay in the worktree, never
             # merge to main, and the card's src URL would 404 because the download
@@ -2200,6 +2741,10 @@ class _PresentTool(_ToolBase):
                         "paths": rels,
                         "links": links,
                         "message": args.get("message") or args.get("caption"),
+                        # Raw override (False/True/dict/None); the server is the
+                        # canonical durable chokepoint that re-normalizes + stamps
+                        # the disclosure into the persisted FilesPayload.
+                        "ai_disclosure": args.get("ai_disclosure"),
                     },
                 )
                 r.raise_for_status()
@@ -2211,6 +2756,17 @@ class _PresentTool(_ToolBase):
         # committed to this branch, so they merge to main and get shown there.
         if data.get("deferred"):
             return {"presented": False, "deferred": True, "note": data.get("note"), "paths": rels}
+        # ReleaseGate blocked the publish: the endpoint answers HTTP 200 with
+        # ok:True + blocked:True, so raise_for_status() above does NOT catch it.
+        # The card never reached the user — report failure honestly instead of
+        # letting the agent believe it delivered (and skip the success audit).
+        if data.get("blocked"):
+            return {
+                "presented": False,
+                "blocked": True,
+                "reason_codes": data.get("reason_codes"),
+                "paths": rels,
+            }
         ctx.append_audit(
             "agent.present", {"paths": rels, "links": [l.get("url") for l in links], "ws": ws_id}
         )
@@ -2376,6 +2932,14 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _ContinueDiscussionTool,
         _RememberTool,
         _RecallTool,
+        _SearchLiteratureTool,
+        _VerifyCitationsTool,
+        _SearchPapersTool,
+        _SetBudgetTool,
+        _GetBudgetTool,
+        _SearchTemplatesTool,
+        _GetTemplateTool,
+        _SaveTemplateTool,
         _ReportTool,
         _AskUserTool,
         _RequestProjectAccessTool,
@@ -2398,6 +2962,7 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
 # ── Capability axes (atomic tool groups) ────────────────────────
 _RETRIEVE = {"read", "grep", "glob"}  # look at the sandbox — everyone
 _RECALL = {"recall"}  # READ shared memory — everyone
+_LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ paper library + verify refs + external search — everyone
 _REMEMBER = {"remember"}  # WRITE shared memory (ADR-014)
 _ASK = {"ask_user"}  # block + ask the user a question
 _MUTATE = {"write", "edit"}  # file-mutation: full write + targeted edit
@@ -2405,6 +2970,18 @@ _SHELL = {"bash", "run_background", "wait"}  # shell: run + background jobs
 _WORKER = {"report", "request_project_access"}  # worker hand-off: verdict + join-project ask
 # delegate to teammates. Orchestrator-only — workers don't sub-delegate.
 _ORCHESTRATE = {"dispatch", "discuss", "continue_discussion"}
+# compute budget (spec 19.2). Freezing the ceiling is a coordination decision
+# (orchestrator-only, paired with the batch contract after the G6 approval gate);
+# reading status/ledger is read-only and also open to builders for cost reporting.
+_BUDGET_WRITE = {"set_budget"}
+_BUDGET_READ = {"get_budget"}
+# venue template library (spec 02 / 08). Reading/matching templates is open to
+# everyone (like the literature library). Writing/freezing a profile is a
+# coordination decision (orchestrator + solo builder, paired with the T1 gate),
+# NOT a group worker: the dispatched extractor produces profile files + reports,
+# and the coordinator persists them via save_template after human approval.
+_TEMPLATES_READ = {"search_templates", "get_template"}
+_TEMPLATES_WRITE = {"save_template"}
 # resolve merge conflicts. Manual user side-picking is retired, so conflicts are
 # ALWAYS resolved by an agent: a GROUP routes to its orchestrator (the neutral
 # arbiter holding the contract + every member's intent); a SOLO/DM agent resolves
@@ -2424,15 +3001,40 @@ _DELIVER = {"present"}
 
 # ── Functional tiers (role names map onto these) ────────────────
 _TIER_ORCHESTRATOR = (
-    _RETRIEVE | _RECALL | _REMEMBER | _ASK | _MUTATE | _SHELL | _ORCHESTRATE | _RESOLVE
+    _RETRIEVE
+    | _RECALL
+    | _LITERATURE
+    | _REMEMBER
+    | _ASK
+    | _MUTATE
+    | _SHELL
+    | _ORCHESTRATE
+    | _RESOLVE
+    | _BUDGET_WRITE
+    | _BUDGET_READ
+    | _TEMPLATES_READ
+    | _TEMPLATES_WRITE
 )
 # Solo/DM builders DO resolve their own conflicts (no orchestrator exists, manual
 # user side-picking is retired). Group WORKERS do NOT (judge-and-party) — their
 # conflict escalates to the orchestrator; _RESOLVE is subtracted from group_member.
-_TIER_BUILDER = _RETRIEVE | _RECALL | _REMEMBER | _ASK | _MUTATE | _SHELL | _WORKER | _RESOLVE
+_TIER_BUILDER = (
+    _RETRIEVE
+    | _RECALL
+    | _LITERATURE
+    | _REMEMBER
+    | _ASK
+    | _MUTATE
+    | _SHELL
+    | _WORKER
+    | _RESOLVE
+    | _BUDGET_READ
+    | _TEMPLATES_READ
+    | _TEMPLATES_WRITE
+)
 _TIER_ORCHESTRATOR = _TIER_ORCHESTRATOR | _DELIVER
 _TIER_BUILDER = _TIER_BUILDER | _DELIVER
-_TIER_GROUP_MEMBER = _TIER_BUILDER - _DELIVER - _RESOLVE
+_TIER_GROUP_MEMBER = _TIER_BUILDER - _DELIVER - _RESOLVE - _TEMPLATES_WRITE
 ROLE_TOOLS: dict[str, set[str]] = {
     "orchestrator": _TIER_ORCHESTRATOR,
     "generalist": _TIER_BUILDER,

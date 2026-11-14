@@ -202,12 +202,21 @@ async def test_stream_seq_is_database_unique(fresh_db) -> None:
 
 
 @pytest.mark.asyncio
-async def test_bootstrap_drops_obsolete_turn_events_table(fresh_db) -> None:
+async def test_bootstrap_preserves_obsolete_turn_events_table(fresh_db) -> None:
+    """Upgrades must not delete data: bootstrap leaves un-mapped tables intact.
+
+    turn_events is no longer part of the runtime model, but a stale dev DB may
+    still hold historical rows. Nothing writes to it anymore, so leaving it in
+    place is non-destructive — the table and its rows survive bootstrap.
+    """
     async with engine.begin() as conn:
         await conn.execute(text("CREATE TABLE turn_events (id INTEGER PRIMARY KEY)"))
+        await conn.execute(text("INSERT INTO turn_events (id) VALUES (1)"))
     await bootstrap_db()
     async with engine.begin() as conn:
         found = await conn.scalar(
             text("SELECT name FROM sqlite_master WHERE type='table' AND name='turn_events'")
         )
-    assert found is None
+        rows = await conn.scalar(text("SELECT COUNT(*) FROM turn_events"))
+    assert found == "turn_events"
+    assert rows == 1

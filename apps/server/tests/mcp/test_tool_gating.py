@@ -42,7 +42,17 @@ RESOLVE = {"resolve_conflict"}
 DELIVER = {"present"}
 RETRIEVE = {"read", "grep", "glob"}
 RECALL = {"recall"}
+LITERATURE = {"search_literature", "verify_citations", "search_papers"}
 WORKER = {"report", "request_project_access"}
+# compute budget (spec 19.2): freezing the ceiling is orchestrator-only; reading
+# status/ledger is read-only and rides the builder tier (incl. group workers).
+BUDGET_WRITE = {"set_budget"}
+BUDGET_READ = {"get_budget"}
+# venue template library (spec 02 / 08): reading/matching is open to everyone;
+# writing/freezing a profile is a coordination decision (orchestrator + solo
+# builder, paired with T1), NOT a group worker.
+TEMPLATES_READ = {"search_templates", "get_template"}
+TEMPLATES_WRITE = {"save_template"}
 
 # Tools that constitute a privilege escalation if a restricted/unknown role can
 # reach them: anything that mutates the repo, runs a shell, sub-delegates work,
@@ -96,8 +106,8 @@ def test_group_member_exact_set():
     conflict arbitration. A drift in either direction (gaining present/resolve,
     or losing report) is caught."""
     expected = (
-        RETRIEVE | RECALL | {"remember"} | {"ask_user"}
-        | MUTATE | SHELL | WORKER
+        RETRIEVE | RECALL | LITERATURE | {"remember"} | {"ask_user"}
+        | MUTATE | SHELL | WORKER | BUDGET_READ | TEMPLATES_READ
     )
     assert _names("group_member") == expected
 
@@ -255,8 +265,9 @@ def test_generalist_exact_set():
     """Pin the EXACT generalist (solo/DM builder) toolset: full mutate + shell +
     worker hand-off + present + resolve, but NO orchestration."""
     expected = (
-        RETRIEVE | RECALL | {"remember"} | {"ask_user"}
-        | MUTATE | SHELL | WORKER | RESOLVE | DELIVER
+        RETRIEVE | RECALL | LITERATURE | {"remember"} | {"ask_user"}
+        | MUTATE | SHELL | WORKER | RESOLVE | DELIVER | BUDGET_READ
+        | TEMPLATES_READ | TEMPLATES_WRITE
     )
     assert _names("generalist") == expected
 
@@ -288,6 +299,39 @@ def test_present_holders_exclude_group_member():
     generalist; group workers report instead. Pin it."""
     holders = {role for role in ROLE_TOOLS if "present" in ROLE_TOOLS[role]}
     assert holders == {"orchestrator", "generalist"}
+
+
+def test_set_budget_is_orchestrator_only():
+    """Freezing the compute-budget ceiling (spec 19.2) is a coordination
+    decision paired with the batch contract — ONLY the orchestrator may set it.
+    A worker or solo builder reaching set_budget could cap/uncap the group's
+    spend unilaterally. Pin the holder set; reading status (get_budget) is the
+    read-only counterpart and stays open to every tier."""
+    write_holders = {role for role in ROLE_TOOLS if "set_budget" in ROLE_TOOLS[role]}
+    assert write_holders == {"orchestrator"}, (
+        f"set_budget leaked to non-orchestrator roles: {write_holders - {'orchestrator'}}"
+    )
+    assert "set_budget" not in _names("group_member")
+    assert "set_budget" not in _names("generalist")
+    # get_budget is read-only → available to all three structural roles.
+    read_holders = {role for role in ROLE_TOOLS if "get_budget" in ROLE_TOOLS[role]}
+    assert read_holders == {"orchestrator", "generalist", "group_member"}
+
+
+def test_save_template_is_coordinator_or_solo_builder_only():
+    """Writing/freezing a venue-template profile (spec 08 §8.4) is a coordination
+    decision paired with the T1 gate: orchestrator + solo builder (generalist)
+    may save_template; a group WORKER may not (it produces profile files +
+    reports, the coordinator persists after approval). Reading/matching
+    (search_templates / get_template) is read-only and open to every tier."""
+    write_holders = {role for role in ROLE_TOOLS if "save_template" in ROLE_TOOLS[role]}
+    assert write_holders == {"orchestrator", "generalist"}, (
+        f"save_template leaked to unexpected roles: {write_holders}"
+    )
+    assert "save_template" not in _names("group_member")
+    for tool in TEMPLATES_READ:
+        read_holders = {role for role in ROLE_TOOLS if tool in ROLE_TOOLS[role]}
+        assert read_holders == {"orchestrator", "generalist", "group_member"}
 
 
 # ── (8) Runtime downgrade wiring (tool_policy → ROLE_TOOLS) ───────────────────

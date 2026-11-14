@@ -53,8 +53,9 @@ async def build_context_for_turn(
         Single string ready to feed to ``AdapterSession.send(task_id, text=...)``.
 
     Privacy:
-        - Activity ledger only includes conv contents the agent has access to
-          (member of the conv, or member of an enclosing workspace).
+        - Activity ledger message bodies require conv membership; workspace
+          membership additionally shares only git commit metadata, never
+          sibling conv titles/bodies (GateMem §5.3 / INV-01).
         - Cross-contact isolation (1A decision): two contacts on the same
           adapter (e.g. Claude-Fast + Claude-Hardcore) have independent
           ledgers. We key everything by `agent_id`, not by `adapter_id`.

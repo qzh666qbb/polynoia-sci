@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Literal
 
+from polynoia.settings import settings
+
 ApprovalMode = Literal["manual", "auto", "full_access"]
 APPROVAL_MODES = {"manual", "auto", "full_access"}
 APPROVAL_TTL_SECONDS = 600
@@ -83,9 +85,55 @@ def _simple_read_command(command: str) -> bool:
     return True
 
 
+def high_risk_shell(command: Any) -> str | None:
+    """Deterministic §14.4 L3 floor for shell commands (U7 pre-effect gate).
+
+    Recognizes literal irreversible / host-level / external-publish forms and
+    returns a reason code. A risk classifier, NOT a security sandbox: unknown
+    syntax is handled by the approval mode, never certified safe here.
+    """
+    if not isinstance(command, str) or not command.strip():
+        return None
+    low = command.lower()
+    for segment in re.split(r"&&|\|\||[|;&\n]", low):
+        tokens = segment.split()
+        if tokens and tokens[0] == "rm":
+            flags = "".join(t for t in tokens[1:] if t.startswith("-") and not t.startswith("--"))
+            if ("r" in flags and "f" in flags) or (
+                "--recursive" in tokens and "--force" in tokens
+            ):
+                return "recursive_force_delete"
+    if re.search(r"\bgit\s+push\b", low):
+        return "external_publish"
+    if re.search(r"\bgit\s+reset\s+--hard\b", low):
+        return "destructive_history_reset"
+    if re.search(r"\bgit\s+clean\b[^|;&]*-[a-z]*f", low):
+        return "destructive_worktree_clean"
+    if re.search(r"\b(sudo|doas)\b", low):
+        return "privilege_escalation"
+    if re.search(r"\b(mkfs(\.\w+)?|shutdown|reboot|halt)\b", low):
+        return "host_level_operation"
+    if re.search(r"\bdd\b[^|;&]*\bof=/dev/", low):
+        return "raw_device_write"
+    if re.search(r"\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b", low):
+        return "pipe_to_shell"
+    if re.search(r"\b(drop\s+(table|database)|truncate\s+table)\b", low):
+        return "destructive_sql"
+    return None
+
+
 def classify_tool(mode: str, tool: str, arguments: dict[str, Any]) -> ApprovalDecision:
     if mode not in APPROVAL_MODES:
         raise ValueError("invalid approval mode")
+    # U7 L3 floor (§14.4): irreversible / host-level / external-publish shell
+    # forms require a human decision in EVERY mode, including full_access.
+    # Kill switch: runtime_effect_guard_enabled=0 restores the prior behavior.
+    if (
+        tool in {"bash", "run_background"}
+        and getattr(settings, "runtime_effect_guard_enabled", True)
+        and (reason := high_risk_shell(arguments.get("command")))
+    ):
+        return ApprovalDecision(True, f"high_risk:{reason}")
     if mode == "full_access":
         return ApprovalDecision(False, "unrestricted")
     if tool in _COLLABORATION:

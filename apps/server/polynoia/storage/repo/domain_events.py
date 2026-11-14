@@ -8,6 +8,7 @@ database boundary.
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,6 +22,25 @@ from polynoia.storage.models import (
     PolynoiaTurnRow,
     WorkspaceEventRow,
 )
+
+logger = logging.getLogger(__name__)
+
+
+async def _runtime_bypass(op: str, /, **kwargs: Any) -> None:
+    """U2 bypass: observe an already-committed legacy fact into the Runtime Ledger.
+
+    Fully isolated — a ledger failure (or even an import error) must NEVER break
+    the legacy write that already committed (系统总体设计 §30 U2: 旁路记录不改变
+    业务行为). The recorder itself is flag-gated and swallows its own errors; this
+    outer guard additionally covers the lazy import so the legacy path is safe
+    even if the runtime module fails to load.
+    """
+    try:
+        from polynoia.runtime import recorder
+
+        await getattr(recorder, op)(**kwargs)
+    except Exception:  # bypass must never escape into the business path
+        logger.debug("runtime ledger bypass %s failed", op, exc_info=True)
 
 CONVERSATION_EVENT_TYPES = frozenset(
     {
@@ -119,7 +139,7 @@ async def record_conversation_event(
                     if attempt == 2:
                         raise
                     continue
-                return {
+                result = {
                     "id": row.id,
                     "conv_id": row.conv_id,
                     "seq": row.seq,
@@ -131,6 +151,9 @@ async def record_conversation_event(
                     "commit_sha": row.commit_sha,
                     "payload": row.payload,
                 }
+                # U2 bypass: root Run (user/message) / Branch (task/dispatched).
+                await _runtime_bypass("observe_conversation_event", event=result)
+                return result
     raise RuntimeError("failed to append Conversation Stream event")
 
 
@@ -247,6 +270,18 @@ async def create_polynoia_turn(
             )
         )
         await session.commit()
+    # U2 bypass: record the Attempt + initial Envelope (after the legacy commit).
+    await _runtime_bypass(
+        "observe_turn_started",
+        turn_id=turn_id,
+        conv_id=conv_id,
+        agent_id=agent_id,
+        user_message_id=user_message_id,
+        parent_turn_id=parent_turn_id,
+        retry_of_turn_id=retry_of_turn_id,
+        start_commit_sha=start_commit_sha,
+        input_json=input_json,
+    )
 
 
 async def finish_polynoia_turn(
@@ -265,6 +300,13 @@ async def finish_polynoia_turn(
         row.end_commit_sha = end_commit_sha
         row.ended_at = datetime.now(UTC).replace(tzinfo=None)
         await session.commit()
+    # U2 bypass: terminalize the Attempt + Envelope (after the legacy commit).
+    await _runtime_bypass(
+        "observe_turn_finished",
+        turn_id=turn_id,
+        status=status,
+        end_commit_sha=end_commit_sha,
+    )
 
 
 async def get_polynoia_turn(turn_id: str) -> PolynoiaTurnRow | None:

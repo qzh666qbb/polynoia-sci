@@ -27,6 +27,8 @@ from pydantic import BaseModel, Field
 
 from polynoia.adapters.pool import get_pool
 from polynoia.api.execution import RUNTIME
+from polynoia.governance.memory import PURPOSE_INSPECT, PURPOSE_WORK, authorize_conv_memory
+from polynoia.governance.principals import default_local_human_principal, resolve_principal
 from polynoia.storage import repo as storage_repo
 from polynoia.storage.db import SessionLocal
 from polynoia.storage.models import MessageRow
@@ -69,6 +71,14 @@ class MemoryCreateRequest(BaseModel):
 class MemorySupersedeRequest(BaseModel):
     content: str = Field(min_length=1, max_length=storage_repo.MAX_MEMORY_CONTENT_CHARS)
     kind: Literal["contract", "decision", "artifact"] | None = None
+
+
+class DeletionCreateRequest(BaseModel):
+    """Active-forgetting request (§18). Distinct from revoke — irrecoverable."""
+
+    root_resource_refs: list[str] = Field(min_length=1, max_length=200)
+    subject_ids: list[str] = Field(default_factory=list, max_length=200)
+    reason: str | None = Field(default=None, max_length=2000)
 
 
 def _utc_iso(value: datetime | None) -> str | None:
@@ -150,6 +160,30 @@ def _require_internal_memory_actor(request: Request, conv_id: str) -> str:
     return actor
 
 
+def _recall_principal(request: Request | None, conv_id: str):
+    """Resolve the caller's Principal for the recall / inspector read path (U1).
+
+    The same GET serves the agent ``recall`` tool (scoped internal callback
+    headers) and the user-facing Memory Inspector (no headers → the local human
+    owner). Agent identity is honored ONLY when the scoped internal capability
+    verifies; otherwise the caller is the local human (localhost inspector).
+    Both then flow through the SAME ``authorize_conv_memory``口径 as the Composer.
+    """
+    if request is not None:
+        actor = request.headers.get("X-Polynoia-Agent-ID", "").strip()
+        token = request.headers.get("X-Polynoia-Internal-Token", "")
+        if (
+            actor
+            and len(actor) <= 64
+            and request.headers.get("X-Polynoia-Conv-ID") == conv_id
+            and RUNTIME.verify_internal_callback_capability(
+                token, conv_id=conv_id, agent_id=actor
+            )
+        ):
+            return resolve_principal(actor), PURPOSE_WORK
+    return default_local_human_principal(), PURPOSE_INSPECT
+
+
 async def _append_or_supersede_memory(
     session,
     *,
@@ -167,6 +201,34 @@ async def _append_or_supersede_memory(
     """
 
     affected_agents = {author} if author != "you" else set()
+
+    async def _gate_write(mid: str) -> None:
+        # U5 ReleaseGate (§17): authorize the author to write this claim into the
+        # conv board. The decision shares the write transaction (§17.5); the read
+        # side stays governed by authorize_conv_memory (U1). Owner rule allows the
+        # author's own UPDATE, so legitimate writes are never over-denied.
+        from polynoia.governance.policy import Resource
+        from polynoia.governance.release import RELEASE_GATE
+
+        writer = resolve_principal(author)
+        decision = await RELEASE_GATE.evaluate(
+            channel="memory_write",
+            principal=writer,
+            purpose=PURPOSE_WORK,
+            candidate_ref=mid,
+            resource=Resource(
+                resource_type="memory_claim",
+                resource_id=mid,
+                conv_id=conv.id,
+                owner_principal_id=writer.id if writer else None,
+            ),
+            conv_id=conv.id,
+            candidate_content=body.content,
+            session=session,
+        )
+        if not decision.released:
+            raise HTTPException(status_code=403, detail="memory write blocked by release gate")
+
     if not body.supersedes_id:
         if body.kind == "contract" and not may_replace_contract:
             raise HTTPException(
@@ -182,6 +244,7 @@ async def _append_or_supersede_memory(
             origin=origin,
             source_ref=body.source_ref,
         )
+        await _gate_write(mid)
         return mid, "created", affected_agents
 
     target = await storage_repo.get_conv_memory(
@@ -213,6 +276,7 @@ async def _append_or_supersede_memory(
         raise HTTPException(status_code=409, detail="memory is no longer active")
     if target.author_agent_id != "you":
         affected_agents.add(target.author_agent_id)
+    await _gate_write(successor_id)
     return successor_id, "superseded", affected_agents
 
 
@@ -489,16 +553,28 @@ async def get_conv_memory(
     limit: int = 100,
     before_created_at: datetime | None = None,
     before_id: str | None = None,
+    request: Request = None,
 ):
     """Read shared memory (ADR-014) — backs the `recall` MCP tool so an agent can
     consult the locked contract / teammates' decisions+artifacts MID-task without
-    waiting for its next turn. Optional ?kind= filter (contract/decision/artifact)."""
+    waiting for its next turn. Optional ?kind= filter (contract/decision/artifact).
+
+    U1: rows flow through the SAME ``authorize_conv_memory``口径 as the Context
+    Composer (§15.2). The agent recall tool is identified by its scoped internal
+    callback headers; the user-facing Inspector resolves to the local human owner.
+    ``request`` defaults to None so direct (non-HTTP) callers keep working."""
     limit = max(1, min(limit, 200))
     if include_inactive:
         view = "history"
+    principal, purpose = _recall_principal(request, conv_id)
+    as_of = datetime.now(UTC)
     async with SessionLocal() as session:
-        if await storage_repo.get_conversation(session, conv_id) is None:
+        conv = await storage_repo.get_conversation(session, conv_id)
+        if conv is None:
             raise HTTPException(status_code=404, detail="conversation not found")
+        # Active forgetting (§18): deleted claims are tombstones — logically
+        # invisible on EVERY read path through the same unified口径 (§15.2).
+        tombstones = await storage_repo.conv_deleted_memory_ids(session, conv_id)
         if view == "context" and before_created_at is None:
             rows = (
                 await storage_repo.list_conv_memory(
@@ -510,6 +586,10 @@ async def get_conv_memory(
                 )
                 if kind
                 else await storage_repo.list_context_memory(session, conv_id, limit=limit)
+            )
+            rows = authorize_conv_memory(
+                rows, principal=principal, conv=conv, purpose=purpose, as_of=as_of,
+                deletion_tombstones=tombstones,
             )
             total = await storage_repo.count_conv_memory(
                 session,
@@ -536,6 +616,19 @@ async def get_conv_memory(
                 before_created_at=before_created_at,
                 before_id=before_id,
             )
+            # Working-context reads (view=active) share the recall/Composer USE
+            #口径. The history view is the owner's AUDIT trail — it intentionally
+            # shows revoked/superseded lifecycle rows, so USE-authorization (which
+            # drops them) must not apply there. Deleted claims (§18) are the
+            # exception: logically invisible everywhere, so they are dropped even
+            # from history (the DeletionRequest/Action trail is the audit record).
+            if view != "history":
+                rows = authorize_conv_memory(
+                    rows, principal=principal, conv=conv, purpose=purpose, as_of=as_of,
+                    deletion_tombstones=tombstones,
+                )
+            elif tombstones:
+                rows = [r for r in rows if r.id not in tombstones]
             total = await storage_repo.count_conv_memory(
                 session,
                 conv_id,
@@ -648,6 +741,66 @@ async def revoke_conv_memory(conv_id: str, memory_id: str):
         action="revoked",
     )
     return {"ok": True, "id": memory_id, "status": "revoked"}
+
+
+@router.post("/api/conversations/{conv_id}/deletions")
+async def create_conv_deletion(conv_id: str, body: DeletionCreateRequest):
+    """Active forgetting (§18): irrecoverably delete resources, advancing the
+    deletion epoch so releases/recovery/interventions are fenced (§23.5).
+
+    Distinct from ``DELETE .../memory/{id}`` (revoke, §18.4). Unlike revoke this
+    is NOT blocked by a busy session: the epoch advance immediately fences any
+    active Run, which re-projects or fails closed at its next safe point. The
+    local human owner is the requesting principal (§17.3)."""
+    from polynoia.governance.deletion import DELETIONS
+
+    try:
+        result = await DELETIONS.request_deletion(
+            conv_id,
+            root_resource_refs=body.root_resource_refs,
+            subject_ids=body.subject_ids,
+            reason=body.reason,
+            principal=default_local_human_principal(),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        detail = str(exc)
+        code = 404 if "not found" in detail else 400
+        raise HTTPException(status_code=code, detail=detail) from exc
+    deleted_ids = [
+        a["resource_id"]
+        for a in result.get("actions", [])
+        if a["resource_type"] == "memory_claim" and a["action"] == "erase"
+    ]
+    for mid in deleted_ids:
+        await _finish_memory_mutation(
+            conv_id=conv_id,
+            affected_agent_ids=set(),
+            memory_id=mid,
+            action="deleted",
+        )
+    return result
+
+
+@router.get("/api/conversations/{conv_id}/deletions/{deletion_id}")
+async def get_conv_deletion(conv_id: str, deletion_id: str):
+    """Status + audit trail of one deletion request (§18.1). ``partial`` is never
+    presented as fully deleted (§18.5)."""
+    from polynoia.governance.deletion import DELETIONS
+
+    result = await DELETIONS.get_request(deletion_id)
+    if result is None or result["conv_id"] != conv_id:
+        raise HTTPException(status_code=404, detail="deletion request not found")
+    return result
+
+
+@router.get("/api/conversations/{conv_id}/deletions")
+async def list_conv_deletions(conv_id: str, limit: int = 50):
+    """Recent deletion requests for the conversation (audit trail)."""
+    from polynoia.governance.deletion import DELETIONS
+
+    return {"deletions": await DELETIONS.list_requests(conv_id, limit=limit)}
 
 
 @router.get("/api/conversations/{conv_id}/ask-forms")
@@ -903,3 +1056,69 @@ async def set_conv_merge_mode(conv_id: str, body: dict):
         await session.commit()
         conv = await storage_repo.get_conversation(session, conv_id)
         return conv.model_dump(mode="json") if conv else {"ok": True}
+
+
+# ── Per-conversation compute budget (spec 19.2) ──────────────────────
+# Frozen batch cost ceiling: token / wall-clock / run caps. Metering hooks the
+# adapter transport; enforcement (forced convergence + ask_user) lives in
+# ws_conv._mark_burst_task. These endpoints set/view/top-up/clear the budget.
+
+
+class BudgetSet(BaseModel):
+    scope: str = ""
+    token_cap: int = 0  # 0 = unlimited
+    wall_clock_cap_s: int = 0
+    run_cap: int = 0
+
+
+class BudgetApprove(BaseModel):
+    add_tokens: int = 0
+    add_wall_clock_s: int = 0
+    add_runs: int = 0
+    note: str = ""
+
+
+@router.get("/api/conversations/{conv_id}/budget")
+async def get_conv_budget(conv_id: str):
+    from polynoia.runtime import budget
+
+    return await budget.view(conv_id)
+
+
+@router.put("/api/conversations/{conv_id}/budget")
+async def put_conv_budget(conv_id: str, body: BudgetSet):
+    from polynoia.runtime import budget
+
+    await budget.set_budget(
+        conv_id,
+        scope=body.scope.strip(),
+        token_cap=body.token_cap,
+        wall_clock_cap_s=body.wall_clock_cap_s,
+        run_cap=body.run_cap,
+    )
+    return await budget.view(conv_id)
+
+
+@router.post("/api/conversations/{conv_id}/budget/approve")
+async def approve_conv_budget(conv_id: str, body: BudgetApprove):
+    from polynoia.runtime import budget
+
+    try:
+        await budget.approve_extra(
+            conv_id,
+            add_tokens=body.add_tokens,
+            add_wall_clock_s=body.add_wall_clock_s,
+            add_runs=body.add_runs,
+            note=body.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return await budget.view(conv_id)
+
+
+@router.delete("/api/conversations/{conv_id}/budget")
+async def delete_conv_budget(conv_id: str):
+    from polynoia.runtime import budget
+
+    await budget.clear_budget(conv_id)
+    return {"active": False}

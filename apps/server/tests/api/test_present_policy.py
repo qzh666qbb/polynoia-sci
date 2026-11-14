@@ -195,3 +195,87 @@ async def test_direct_agent_present_can_show_links_without_files(route_db) -> No
             "bytes": 1024,
         },
     ]
+
+
+# ── AI-generation disclosure (blueprint §9, 默认开·可关) ──────────────────────
+
+
+async def _make_direct_conv() -> tuple[str, str]:
+    conv_id = new_ulid()
+    agent = "agent-direct"
+    async with db_module.SessionLocal() as db:
+        await storage_repo.create_conversation(
+            db,
+            Conversation(id=conv_id, title="dm", members=["you", agent], direct=True, group=False),
+        )
+        await db.commit()
+    return conv_id, agent
+
+
+async def _files_payload(conv_id: str) -> dict:
+    async with db_module.SessionLocal() as db:
+        msgs, _ = await storage_repo.list_messages(db, conv_id, limit=20)
+    files = [m for m in msgs if m["payload"].get("kind") == "files"]
+    assert len(files) == 1
+    return files[0]["payload"]
+
+
+@pytest.mark.asyncio
+async def test_manuscript_present_attaches_disclosure_by_default(route_db) -> None:
+    conv_id, agent = await _make_direct_conv()
+    res = await routes.present_file(
+        {"conv_id": conv_id, "agent_id": agent, "ws": "conv:direct", "path": "paper.docx"}
+    )
+    assert res["ok"] is True
+    payload = await _files_payload(conv_id)
+    disc = payload.get("ai_disclosure")
+    assert disc is not None
+    assert disc["generated_by"] == agent
+    assert disc["data_local"] is True
+    assert disc["opt_out"] is False
+    assert disc["human_review"]["status"] == "unspecified"
+
+
+@pytest.mark.asyncio
+async def test_html_present_has_no_disclosure(route_db) -> None:
+    conv_id, agent = await _make_direct_conv()
+    await routes.present_file(
+        {"conv_id": conv_id, "agent_id": agent, "ws": "conv:direct", "path": "demo.html"}
+    )
+    payload = await _files_payload(conv_id)
+    assert "ai_disclosure" not in payload
+
+
+@pytest.mark.asyncio
+async def test_manuscript_disclosure_opt_out(route_db) -> None:
+    conv_id, agent = await _make_direct_conv()
+    await routes.present_file(
+        {
+            "conv_id": conv_id,
+            "agent_id": agent,
+            "ws": "conv:direct",
+            "path": "paper.docx",
+            "ai_disclosure": False,
+        }
+    )
+    payload = await _files_payload(conv_id)
+    assert "ai_disclosure" not in payload
+
+
+@pytest.mark.asyncio
+async def test_manuscript_disclosure_records_human_approval(route_db) -> None:
+    conv_id, agent = await _make_direct_conv()
+    await routes.present_file(
+        {
+            "conv_id": conv_id,
+            "agent_id": agent,
+            "ws": "conv:direct",
+            "path": "paper.docx",
+            "ai_disclosure": {
+                "human_review": {"status": "approved", "ref": "G14", "note": "终稿批准"}
+            },
+        }
+    )
+    payload = await _files_payload(conv_id)
+    disc = payload["ai_disclosure"]
+    assert disc["human_review"] == {"status": "approved", "ref": "G14", "note": "终稿批准"}

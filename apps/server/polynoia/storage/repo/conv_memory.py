@@ -12,7 +12,7 @@ from polynoia.storage.models import ConversationRow, ConvMemoryRow
 
 MEMORY_KINDS = frozenset({"contract", "decision", "artifact"})
 MEMORY_ORIGINS = frozenset({"legacy", "agent", "dispatch", "user"})
-MEMORY_STATUSES = frozenset({"active", "superseded", "revoked"})
+MEMORY_STATUSES = frozenset({"active", "superseded", "revoked", "deleted"})
 MAX_MEMORY_CONTENT_CHARS = 8_000
 MAX_MEMORY_AUTHOR_CHARS = 64
 MAX_MEMORY_SOURCE_REF_CHARS = 64
@@ -221,6 +221,63 @@ async def revoke_conv_memory(session: AsyncSession, *, conv_id: str, memory_id: 
         agent_ids={target.author_agent_id},
     )
     return True
+
+
+async def delete_conv_memory(session: AsyncSession, *, conv_id: str, memory_id: str) -> bool:
+    """Active forgetting (§18): tombstone one row and erase its mutable content.
+
+    Distinct from :func:`revoke_conv_memory` (which only stops use, §18.4). The
+    row becomes ``deleted`` — the minimal tombstone (§18.5) — and its content is
+    blanked so the fact is irrecoverable from the current version. The unified
+    policy maps ``deleted`` → ``not_found`` (never confirms existence). The CAS
+    excludes already-deleted rows so re-execution is an idempotent no-op. Caller
+    commits. Returns True only when this call performed the transition.
+    """
+    target = await get_conv_memory(session, conv_id=conv_id, memory_id=memory_id)
+    if target is None:
+        return False
+    res = await session.execute(
+        update(ConvMemoryRow)
+        .where(
+            ConvMemoryRow.id == memory_id,
+            ConvMemoryRow.conv_id == conv_id,
+            ConvMemoryRow.status != "deleted",
+        )
+        .values(
+            status="deleted",
+            content="",
+            status_changed_at=datetime.now(UTC).replace(tzinfo=None),
+        )
+    )
+    if int(res.rowcount or 0) != 1:
+        return False
+    from polynoia.storage.repo.harness_sessions import invalidate_harness_sessions
+
+    await invalidate_harness_sessions(
+        session,
+        conv_id=conv_id,
+        agent_ids={target.author_agent_id},
+    )
+    return True
+
+
+async def conv_deleted_memory_ids(session: AsyncSession, conv_id: str) -> set[str]:
+    """The conv's deletion tombstones — claim ids whose status is ``deleted``.
+
+    Fed to ``policy.evaluate(deletion_tombstones=...)`` so recall and the Context
+    Composer drop deleted claims through the SAME口径 (§15.2), even on read paths
+    that do not pre-filter by status.
+    """
+    return set(
+        (
+            await session.execute(
+                select(ConvMemoryRow.id).where(
+                    ConvMemoryRow.conv_id == conv_id,
+                    ConvMemoryRow.status == "deleted",
+                )
+            )
+        ).scalars()
+    )
 
 
 async def list_conv_memory_authors(

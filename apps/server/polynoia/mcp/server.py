@@ -21,6 +21,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, TextContent, Tool
 
 from polynoia.mcp.approval import ApprovalDeniedError, ToolApproval
+from polynoia.mcp.effect_bypass import execute_with_ledger
 from polynoia.mcp.tools import ToolContext, tools_for_role
 
 # Audit-summary fields lifted from a tool's result dict into the `tool.end` trail.
@@ -312,7 +313,15 @@ async def _execute_with_approval(
             await gate.acquire(writer=writer)
             acquired = True
         await approval.consume()
-        return await _execute_bounded(impl, ctx, arguments, name)
+        # U3 bypass: record an Effect around the approved execution. Observe-only —
+        # it never changes the tool result/exception (§14, §22.2).
+        return await execute_with_ledger(
+            ctx=ctx,
+            impl=impl,
+            arguments=arguments,
+            name=name,
+            execute=lambda: _execute_bounded(impl, ctx, arguments, name),
+        )
     except (ApprovalDeniedError, PermissionError) as exc:
         ctx.append_audit("tool.approval.denied", {"tool": name, "reason": str(exc)})
         return {"kind": "rejected", "error": str(exc), "tool": name}

@@ -264,6 +264,22 @@ async def adapter_events_to_chunks(
             continue
 
         if t == "turn.completed":
+            # Meter compute consumption for the per-conv budget (spec 19.2).
+            # Best-effort + no-op when the conv has no budget; never breaks the
+            # turn. Token usage comes from Claude/Codex; wall-clock + run count
+            # are metered for every adapter (honest degradation for ACP).
+            try:
+                from polynoia.runtime import budget
+
+                await budget.record_turn(
+                    conv_id,
+                    agent_id,
+                    usage=getattr(ev, "usage", None),
+                    cost_usd=getattr(ev, "cost_usd", 0.0),
+                    duration_ms=getattr(ev, "duration_ms", 0),
+                )
+            except Exception:  # noqa: BLE001 — metering must not break streaming
+                pass
             # Close any open text / reasoning parts that didn't see explicit completion
             for pid in list(open_text_parts):
                 yield encode_chunk(TextEndChunk(id=pid))

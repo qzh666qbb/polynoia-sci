@@ -21,12 +21,20 @@ stays explicitly deferred — ADR-019 §deferred).
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from html import escape
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from polynoia.context._types import ContextLayer
+from polynoia.governance.memory import (
+    PURPOSE_WORK,
+    authorize_conv_memory,
+    authorize_memory_rows,
+)
+from polynoia.governance.principals import resolve_principal
 from polynoia.storage.repo import (
+    conv_deleted_memory_ids,
     get_conversation,
     list_agent_memory,
     list_context_memory,
@@ -84,6 +92,15 @@ async def _build_agent_dm_layer(db: AsyncSession, agent_id: str) -> ContextLayer
     """Agent-level memory for a project-external DM (ADR-019): the agent's own
     work across conversations + teammates' related work from its workspace(s)."""
     own = await list_agent_memory(db, agent_id, limit=40)
+    # U1 unified口径: own memory is authorized by the owner rule through the
+    # same engine recall uses. Unknown identity → default deny → nothing here.
+    own = authorize_memory_rows(
+        own,
+        principal=resolve_principal(agent_id),
+        roles=[],
+        purpose=PURPOSE_WORK,
+        as_of=datetime.now(UTC),
+    )
 
     # R1: outside a project, surface ONLY the agent's OWN work — its identity
     # and continuity, used to answer "what have you been working on" WHEN ASKED.
@@ -132,7 +149,21 @@ async def build_shared_memory_layer(
     # cross-chat continuity the product promises ("单聊里告诉过你的事,群里也该
     # 记得"): it is strictly the agent's SELF-authored entries (ADR-019), so no
     # teammate/project detail leaks — same R1 stance as the external-DM branch.
+    #
+    # U1: membership judgment lives in the unified Policy (§36.2). Both the conv
+    # board and own-memory are authorized through the SAME engine recall uses,
+    # so retrieval and automatic injection can never diverge (§15.2).
+    principal = resolve_principal(agent_id)
+    as_of = datetime.now(UTC)
     rows = await list_context_memory(db, conv_id, limit=50)
+    # Active forgetting (§18): bind the conv's deletion tombstones so the Composer
+    # drops deleted claims through the SAME口径 as recall (§15.2). The epoch
+    # advance + Harness invalidation force this fresh projection next turn.
+    tombstones = await conv_deleted_memory_ids(db, conv_id)
+    rows = authorize_conv_memory(
+        rows, principal=principal, conv=conv, purpose=PURPOSE_WORK, as_of=as_of,
+        deletion_tombstones=tombstones,
+    )
     lines: list[str] = []
     if rows:
         lines.append("# 共享记忆(有效契约 / 决策 / 产物 — 作为工作约束遵守)")
@@ -143,6 +174,9 @@ async def build_shared_memory_layer(
     own_other: list = []
     if agent_id:
         own = await list_agent_memory(db, agent_id, limit=30)
+        own = authorize_memory_rows(
+            own, principal=principal, roles=[], purpose=PURPOSE_WORK, as_of=as_of
+        )
         own_other = [r for r in own if r.conv_id != conv_id][:15]
         if own_other:
             lines.append("## 你自己的工作记忆(来自你的其他会话,用于个人延续性)")

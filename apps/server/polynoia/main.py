@@ -7,16 +7,24 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from polynoia.api.benchmark_routes import router as benchmark_router
 from polynoia.api.contacts_routes import router as contacts_router
 from polynoia.api.conversations_routes import router as conversations_router
+from polynoia.api.literature_routes import router as literature_router
+from polynoia.api.mediation_routes import router as mediation_router
 from polynoia.api.onboarding import router as onboarding_router
 from polynoia.api.quality_routes import router as quality_router
+from polynoia.api.research_routes import router as research_router
+from polynoia.api.research_workspace import router as research_workspace_router
 from polynoia.api.role_presets import router as role_presets_router
 from polynoia.api.routes import router
+from polynoia.api.runtime_routes import router as runtime_router
+from polynoia.api.templates_routes import router as templates_router
 from polynoia.api.terminal import router as terminal_router
 from polynoia.api.tool_permissions import router as tool_permissions_router
 from polynoia.api.workspace_files import router as workspace_files_router
 from polynoia.api.workspaces_routes import router as workspaces_router
+from polynoia.api.writing_eval_routes import router as writing_eval_router
 from polynoia.api.ws_conv import ws_router
 from polynoia.storage.bootstrap import bootstrap_db
 from polynoia.storage.db import SessionLocal, dispose_engine
@@ -116,6 +124,52 @@ async def lifespan(_app: FastAPI):
         if _dirty:
             await _s.commit()
 
+    # U3 recovery scanner (§13.4): a prior instance may have died mid-turn, leaving
+    # Runs whose lease expired. Detect them and establish a fenced recovery point,
+    # or fail closed with an explicit reason (§13.5). Flagged + exception-isolated so
+    # it never blocks startup or touches the legacy execution path.
+    try:
+        from polynoia.runtime.recovery import RECOVERY, live_deletion_epoch
+        from polynoia.runtime.resume import request_resume
+
+        # Live integration (§13.4): the scanner's resume hook now requests a
+        # real Harness re-drive (durable intent consumed on WS connect).
+        RECOVERY.set_resume_hook(request_resume)
+        # Active forgetting (§18.2): compare against the LIVE deletion epoch so an
+        # advanced epoch fails recovery closed instead of resuming deleted context.
+        RECOVERY.set_deletion_epoch_hook(live_deletion_epoch)
+        _recovery_decisions = await RECOVERY.scan_once()
+        if _recovery_decisions:
+            logging.getLogger("polynoia.main").info(
+                "recovery scan processed %d abandoned run(s)", len(_recovery_decisions)
+            )
+    except Exception:
+        logging.getLogger("polynoia.main").exception("recovery scan failed")
+
+    # U7 intervention recovery (§16, §23.4): queued guidance survives a restart
+    # and is delivered at the next safe point; stale/terminal rows expire and an
+    # injected-without-receipt row fails after the timeout — never auto-injected.
+    # U6 presented checkpoints whose Run died are expired here too. Both are
+    # flag-gated + exception-isolated and never block startup.
+    try:
+        from polynoia.mediation.intervention import INTERVENTIONS
+
+        _iv_recovery = await INTERVENTIONS.recover()
+        if _iv_recovery["expired"] or _iv_recovery["failed"]:
+            logging.getLogger("polynoia.main").info(
+                "intervention recovery: %d expired, %d failed",
+                len(_iv_recovery["expired"]),
+                len(_iv_recovery["failed"]),
+            )
+    except Exception:
+        logging.getLogger("polynoia.main").exception("intervention recovery failed")
+    try:
+        from polynoia.mediation.guidance import GUIDANCE
+
+        await GUIDANCE.recover_pending()
+    except Exception:
+        logging.getLogger("polynoia.main").exception("checkpoint recovery failed")
+
     # Authoritative background-process liveness sweeper. The MCP-side monitor
     # dies with the agent's MCP subprocess (turn end / CLI restart), stranding
     # terminal cards at 运行中 for dead processes. The backend owns the pgids —
@@ -149,11 +203,31 @@ async def lifespan(_app: FastAPI):
 
     _sweeper_task = _asyncio.create_task(_liveness_sweeper())
 
+    # Resident recovery sweep (§28: expired leases discovered in <=30s). The
+    # startup scan above only establishes recovery points at boot; this loop
+    # keeps detecting abandoned Runs + upkeeping intervention receipts while
+    # the process lives. Each pass is flag-gated + exception-isolated inside
+    # recovery_sweep_once, so the loop never dies on a bad pass.
+    async def _recovery_sweeper() -> None:
+        from polynoia.runtime.recovery import recovery_sweep_once
+        from polynoia.settings import settings as _settings
+
+        while True:
+            await _asyncio.sleep(
+                max(1, int(_settings.runtime_recovery_scan_interval_seconds))
+            )
+            await recovery_sweep_once()
+
+    _recovery_task = _asyncio.create_task(_recovery_sweeper())
+
     yield
     # Shutdown
     _sweeper_task.cancel()
+    _recovery_task.cancel()
     with contextlib.suppress(_asyncio.CancelledError):
         await _sweeper_task
+    with contextlib.suppress(_asyncio.CancelledError):
+        await _recovery_task
     from polynoia.adapters.pool import get_pool
 
     await get_pool().suspend_all()
@@ -186,7 +260,15 @@ def create_app() -> FastAPI:
     app.include_router(conversations_router)
     app.include_router(tool_permissions_router)
     app.include_router(quality_router)
+    app.include_router(benchmark_router)
     app.include_router(role_presets_router)
+    app.include_router(literature_router)
+    app.include_router(research_router)
+    app.include_router(research_workspace_router)
+    app.include_router(templates_router)
+    app.include_router(writing_eval_router)
+    app.include_router(runtime_router)
+    app.include_router(mediation_router)
     app.include_router(ws_router)
     return app
 

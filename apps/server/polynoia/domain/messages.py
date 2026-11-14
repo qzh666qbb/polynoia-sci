@@ -435,6 +435,41 @@ class LinkItem(BaseModel):
     note: str | None = None
 
 
+class HumanReviewStamp(BaseModel):
+    """The human-approval gate reference recorded on an AI disclosure.
+
+    HONESTY (blueprint §13.3 trust model): the product RECORDS and RENDERS this
+    stamp; it cannot verify a human truly approved. ``status`` defaults to
+    ``unspecified`` — the coordinator fills ``approved`` + ``ref`` from the
+    G14/W9 ``ask_user`` decision (same SOP trust model as ask_user itself).
+    """
+
+    status: Literal["approved", "pending", "rejected", "unspecified"] = "unspecified"
+    # Reference to the approval gate / decision (e.g. "G14" / a remember decision id).
+    ref: str = ""
+    note: str = ""
+
+
+class AIDisclosure(BaseModel):
+    """AI-generation disclosure attached to a deliverable panel (blueprint §9).
+
+    "产品内置 AI 生成披露（导出稿件可选标注）+ 终稿人工审批关卡". Default-on for
+    manuscript-type documents, user/coordinator opt-out. Persisted inside the
+    ``FilesPayload`` message → auditable; mirrored to an ``AI-DISCLOSURE.md``
+    sidecar so it travels with the exported files. ``data_local`` reflects the
+    local-first guarantee (数据不出本机)."""
+
+    schema_version: str = "1.0"
+    # What the AI did — honest scope, never inflated to "AI 独立产出".
+    scope: str = "AI 辅助起草（人类始终在环）"
+    generated_by: str = ""  # contact ULID / adapter id that produced the files
+    generated_at: str = ""  # ISO date (UTC)
+    data_local: bool = True
+    human_review: HumanReviewStamp = Field(default_factory=HumanReviewStamp)
+    note: str = ""
+    opt_out: bool = False
+
+
 class FilesPayload(BaseModel):
     """A panel bundling deliverables an agent presented in ONE `present` call
     (the orchestrator's hand-off). Two parallel lists — produced FILES (preview
@@ -447,6 +482,9 @@ class FilesPayload(BaseModel):
     message: str | None = None
     files: list[FilesPanelItem] = []
     links: list[LinkItem] = []
+    # AI-generation disclosure (blueprint §9). None → no disclosure (non-manuscript
+    # deliverables, or explicit opt-out). Additive optional field — zero new schema.
+    ai_disclosure: AIDisclosure | None = None
 
 
 class ImagePayload(BaseModel):

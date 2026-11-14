@@ -28,6 +28,7 @@ from polynoia.adapters.base import AdapterEvent
 from polynoia.adapters.pool import get_pool
 from polynoia.api.execution import RUNTIME
 from polynoia.domain.messages import ConflictFile, ConflictPayload
+from polynoia.research.ai_disclosure import build_disclosure
 from polynoia.sandbox import Sandbox, workspace_merge_lock, workspace_root_for
 from polynoia.settings import settings
 from polynoia.storage import repo as storage_repo
@@ -942,6 +943,10 @@ async def delete_conv(conv_id: str):
         )
         ok = await storage_repo.delete_conversation(session, conv_id)
         await session.commit()
+    if ok:
+        from polynoia.runtime.bindings import release_conv_bindings
+
+        await release_conv_bindings(conv_id)
     if ok and affected_memory_authors:
         await pool.retire_memory_context_sessions(
             conv_id=conv_id,
@@ -1275,6 +1280,20 @@ async def register_ask(conv_id: str, body: dict):
                 turn_id=turn_id,
             )
             await _db.commit()
+    # U3 bypass: mirror the blocking ask into a durable, restart-safe WaitState
+    # (§12.4). The in-memory registry above stays the wake-up path; this never
+    # gates or breaks it.
+    with suppress(Exception):
+        from polynoia.runtime import recorder
+
+        await recorder.observe_ask_registered(
+            conv_id=conv_id,
+            turn_id=turn_id,
+            ask_id=ask_id,
+            agent_id=agent_id,
+            title=title,
+            questions=questions,
+        )
     return {"ask_id": ask_id}
 
 
@@ -1463,6 +1482,13 @@ async def answer_ask(conv_id: str, ask_id: str, body: dict):
                         )
                     # Publish to the poller only after its durable history row commits.
                     _pending_asks[ask_id] = answer
+                    # U3 bypass: atomically resolve the durable WaitState (idempotent).
+                    with suppress(Exception):
+                        from polynoia.runtime import recorder
+
+                        await recorder.observe_ask_answered(
+                            conv_id=conv_id, ask_id=ask_id, answer=answer
+                        )
                     return {"ok": True, "orphaned": False}
 
                 # No live owner exists: accept only a persisted blocking ask card
@@ -1486,6 +1512,13 @@ async def answer_ask(conv_id: str, ask_id: str, body: dict):
                     "answered": True,
                 }
                 await db.commit()
+                # U3 bypass: resolve the durable WaitState even without a live poller.
+                with suppress(Exception):
+                    from polynoia.runtime import recorder
+
+                    await recorder.observe_ask_answered(
+                        conv_id=conv_id, ask_id=ask_id, answer=answer
+                    )
                 # Deliberately do not manufacture an in-memory answer: there is no
                 # poller. Repeated POSTs remain orphaned until the browser's stable
                 # ordinary-message handoff receives its durable ACK.
@@ -1540,12 +1573,51 @@ async def _record_handoff_report(conv_id: str, body: dict, *, author: str):
             detail=f"report memory exceeds {storage_repo.MAX_MEMORY_CONTENT_CHARS} characters",
         )
     async with SessionLocal() as session:
+        # U5 ReleaseGate (§17): a worker's handoff verdict is released into the
+        # conv board for the orchestrator/human. The decision + audit event share
+        # this transaction (§17.5); an unauthorized verdict is never written. The
+        # human owner's conv role allows USE, so legitimate handoffs are never
+        # over-denied.
+        from types import SimpleNamespace
+
+        from polynoia.governance.memory import PURPOSE_WORK, conv_membership_roles
+        from polynoia.governance.policy import Resource
+        from polynoia.governance.principals import (
+            agent_principal_id,
+            default_local_human_principal,
+        )
+        from polynoia.governance.release import RELEASE_GATE
+
+        _recipient = default_local_human_principal()
+        _ref = f"{conv_id}:{author}:handoff"
+        _decision = await RELEASE_GATE.evaluate(
+            channel="agent_handoff",
+            principal=_recipient,
+            purpose=PURPOSE_WORK,
+            candidate_ref=_ref,
+            resource=Resource(
+                resource_type="memory_claim",
+                resource_id=_ref,
+                conv_id=conv_id,
+                owner_principal_id=agent_principal_id(author),
+            ),
+            conv_id=conv_id,
+            candidate_content=line,
+            roles=conv_membership_roles(SimpleNamespace(id=conv_id), _recipient),
+            session=session,
+        )
+        if not _decision.released:
+            await session.commit()
+            raise HTTPException(status_code=403, detail="handoff report blocked by release gate")
+        _content = line
+        if _decision.action == "redact" and isinstance(_decision.redacted_content, str):
+            _content = _decision.redacted_content
         mid = await storage_repo.add_conv_memory(
             session,
             conv_id=conv_id,
             author_agent_id=author,
             kind="artifact",
-            content=line,
+            content=_content,
             origin="agent",
             source_ref="report",
         )
@@ -2509,6 +2581,13 @@ async def present_file(body: dict):
     # correlatable to their producing turn). `present` is a REST callback OUTSIDE
     # run_adapter_turn, so we read the live turn from the runtime's conv:agent map.
     _present_turn = _conv_agent_turn.get(f"{conv_id}:{agent_id}")
+    # AI-generation disclosure (blueprint §9) — the durable product chokepoint.
+    # Default-on for manuscript documents; the tool forwards the raw override
+    # (False/True/dict). Re-normalize here so even a client that forgets still
+    # gets the default-on guarantee. None → omit the key (backward compatible).
+    _disclosure = build_disclosure(
+        paths=paths, agent_id=agent_id, override=body.get("ai_disclosure")
+    )
     payload = {
         "kind": "files",
         "turn_id": _present_turn,
@@ -2524,8 +2603,43 @@ async def present_file(body: dict):
         ],
         "links": links,
     }
+    if _disclosure:
+        payload["ai_disclosure"] = _disclosure
     mid = f"present-{uuid.uuid4().hex[:12]}"
     async with SessionLocal() as session:
+        # U5 ReleaseGate (§17): the files panel is a conv-scoped message released
+        # to the local human owner. The decision + audit event share this publish
+        # transaction (§17.5); an unauthorized candidate is never appended.
+        from polynoia.governance.memory import PURPOSE_WORK, conv_membership_roles
+        from polynoia.governance.policy import Resource
+        from polynoia.governance.principals import (
+            agent_principal_id,
+            default_local_human_principal,
+        )
+        from polynoia.governance.release import RELEASE_GATE
+
+        _recipient = default_local_human_principal()
+        _decision = await RELEASE_GATE.evaluate(
+            channel="artifact_publish",
+            principal=_recipient,
+            purpose=PURPOSE_WORK,
+            candidate_ref=mid,
+            resource=Resource(
+                resource_type="message",
+                resource_id=mid,
+                conv_id=conv_id,
+                owner_principal_id=agent_principal_id(agent_id),
+            ),
+            conv_id=conv_id,
+            candidate_content=message or "",
+            roles=conv_membership_roles(_conv, _recipient),
+            session=session,
+        )
+        if not _decision.released:
+            await session.commit()
+            return {"ok": True, "blocked": True, "reason_codes": _decision.reason_codes}
+        if _decision.action == "redact" and isinstance(_decision.redacted_content, str):
+            payload["message"] = _decision.redacted_content
         await storage_repo.append_message(
             session,
             conv_id=conv_id,

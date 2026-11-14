@@ -40,6 +40,7 @@ CATALOG_REPO = "https://github.com/msitarzewski/agency-agents"
 
 # Division directory → 中文标签 (browse facets).
 DIVISION_LABELS: dict[str, str] = {
+    "research": "科研",
     "engineering": "工程",
     "design": "设计",
     "product": "产品",
@@ -110,11 +111,25 @@ def parse_preset(path: Path, root: Path) -> dict[str, Any] | None:
 
 _cache: dict[str, Any] = {"head": None, "presets": []}
 
+# Polynoia-shipped presets (科研团队) — available without a catalog sync and
+# versioned with this repo, unlike the externally synced agency-agents clone.
+BUILTIN_PRESETS_DIR = Path(__file__).resolve().parent.parent / "builtin_role_presets"
+
+
+def _builtin_presets() -> list[dict[str, Any]]:
+    presets: list[dict[str, Any]] = []
+    for md in sorted(BUILTIN_PRESETS_DIR.rglob("*.md")):
+        p = parse_preset(md, BUILTIN_PRESETS_DIR)
+        if p is not None:
+            presets.append(p)
+    return presets
+
 
 def _load_catalog() -> list[dict[str, Any]]:
+    builtin = _builtin_presets()
     root = catalog_dir()
     if not (root / ".git").exists():
-        return []
+        return builtin
     head = ""
     try:
         head = (root / ".git" / "HEAD").read_text() + str(
@@ -124,7 +139,7 @@ def _load_catalog() -> list[dict[str, Any]]:
         pass
     if _cache["head"] == head and _cache["presets"]:
         return _cache["presets"]
-    presets: list[dict[str, Any]] = []
+    presets: list[dict[str, Any]] = list(builtin)
     for md in sorted(root.rglob("*.md")):
         rel = md.relative_to(root)
         # skip repo meta (README, docs, scripts) — roles live in division dirs
