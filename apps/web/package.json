@@ -58,6 +58,7 @@
     "highlight.js": "^11.10.0",
     "html-docx-js-typescript": "^0.1.5",
     "lucide-react": "^0.460.0",
+    "pdfjs-dist": "^4.10.38",
     "pptx-preview": "^1.0.7",
     "pptxgenjs": "^4.0.1",
     "react": "^18.3.1",
