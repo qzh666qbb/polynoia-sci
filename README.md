@@ -79,6 +79,31 @@ Polynoia automatically integrates clean commits into that branch. Coordinating a
 and people can then inspect the resulting commits and traces; merge conflicts are
 surfaced for resolution.
 
+## Research workflows
+
+Polynoia applies its "teammates that remember the work" foundation to **research**:
+literature management and review, experiment data analysis, RAG question answering,
+multimodal artifacts, a vertical research copilot, and agent workflows — all in one
+local-first workspace. The guiding idea is **papers stay on your machine**: default
+embedding and indexing run locally, so unpublished manuscripts and data need not leave
+for the cloud.
+
+- **Literature library + PDF intake** — uploaded PDFs are parsed (title/authors/year/
+  venue/DOI), chunked, and vector-indexed; dedup, tagging, include/exclude screening,
+  and BibTeX export are built in.
+- **Dual-mode RAG** — embeddings run either **locally** (fastembed/ONNX bge-small, zero
+  API dependency) or via an **OpenAI-compatible API**, switchable in the UI. The "ask the
+  literature" panel and the `search_literature` tool ground every citation in a paper and
+  page.
+- **Research role presets** — coordinator, literature librarian, academic writer, peer
+  reviewer, and experiment analyst, each with an operating manual and tool permissions.
+- **Research workflow skills** — `literature-review` (a systematic review pipeline) and
+  `experiment-data` (a reproducible statistics pipeline) encode criteria-first,
+  attributable, statistically rigorous steps.
+- **One-click research team** — pick the "research team" template when creating a project
+  to auto-staff all five roles, bind the workflow skills, and seed a project-brief group
+  conversation with the coordinator ready to delegate.
+
 ## See Polynoia at work
 
 | Group chat and orchestration | Inline artifact preview |
@@ -147,6 +172,7 @@ API is available at [http://127.0.0.1:7780](http://127.0.0.1:7780).
 | **Workspaces** | Per-agent and per-conversation Git worktrees reset from the configured integration branch (`main` by default) at turn start |
 | **Artifacts and traces** | Persisted messages, tool activity, diffs, process outcomes, files, and rich artifact records |
 | **Orchestration** | Direct and group conversations, with coordinating agents able to delegate work and gather attributable results |
+| **Research workflows** | Literature library + PDF intake, dual-mode (local/API) embeddings and vector index, ask-the-literature RAG, five research role presets, review and experiment-data skill packages, one-click research team template |
 | **Application shells** | Web, Tauri desktop, and Capacitor mobile source shells; the official downloadable release is currently macOS Apple Silicon only |
 
 ## Trust and boundaries
@@ -173,14 +199,22 @@ controls.
 Polynoia is under active development. Interfaces, data formats, agent workflows, and
 packaging may change as the project matures.
 
-- Durable, scoped memory is not infinite, permanent, or complete recall. Polynoia
-  does not currently provide semantic or vector retrieval or autonomous learning.
+- Durable, scoped memory is not infinite, permanent, or complete recall. The work memory
+  itself does not do semantic retrieval or autonomous learning; the literature library
+  separately provides vector-indexed RAG (see "Research workflows").
 - Personal work memory is not global memory. Agents do not inherit another agent's
   private context, and Polynoia does not provide cloud cross-device memory.
 - A worktree is reset from the configured integration branch (`main` by default) at
   turn start; it does not expose another agent's unmerged work.
 - Local-first operation is not a claim of end-to-end encryption.
 - Delivery receipts do not guarantee exactly-once model execution.
+- The mediation panel (progress Q&A, checkpoints, observe/shadow modes) and restart
+  recovery are **experimental**: they are validated in the benchmark harness but not yet
+  wired into live conversation runs, so the panel may stay empty in normal use.
+- The writing-quality and benchmark sections of the quality panel are **developer tools**:
+  they are driven by CLI scripts (`scripts/testkit/run_writing_eval.py`,
+  `scripts/testkit/run_benchmark.py`) and only display past results — there is no in-panel
+  trigger.
 - The repository contains web, desktop, and mobile source shells, but the official
   downloadable release is currently limited to macOS 11+ on Apple Silicon.
 
