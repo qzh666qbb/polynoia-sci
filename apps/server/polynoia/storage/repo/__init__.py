@@ -46,6 +46,7 @@ from polynoia.storage.repo.conv_memory import (
     supersede_conv_memory,
 )
 from polynoia.storage.repo.conversations import (
+    CONVERSATION_STAGES,
     add_pin,
     clear_conversation_messages,
     create_conversation,
@@ -62,6 +63,7 @@ from polynoia.storage.repo.conversations import (
     set_members,
     set_merge_mode,
     set_pinned,
+    set_stage,
     set_title,
     set_workspace_id,
 )
@@ -171,6 +173,7 @@ from polynoia.storage.repo.workspaces import (
 
 __all__ = [
     "CONVERSATION_EVENT_TYPES",
+    "CONVERSATION_STAGES",
     "MAX_MEMORY_CONTENT_CHARS",
     "MEMORY_KINDS",
     "WORKSPACE_EVENT_TYPES",
@@ -278,6 +281,7 @@ __all__ = [
     "set_pending_edit_status",
     "set_pinned",
     "set_research_setting",
+    "set_stage",
     "set_template_embedding",
     "set_title",
     "set_workspace_id",

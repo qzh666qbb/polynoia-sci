@@ -214,8 +214,15 @@ export type ProcessRunItem = {
 	last_heartbeat_at?: string | null;
 };
 
-export type MemoryKind = "contract" | "decision" | "artifact";
+export type MemoryKind = "contract" | "decision" | "artifact" | "finding" | "episode";
 export type MemoryStatus = "active" | "superseded" | "revoked";
+
+export type MemoryEvidence = {
+	confidence?: "low" | "medium" | "high" | null;
+	evidence_paths?: string[];
+	boundaries?: string | null;
+	retrieval_hints?: string[];
+};
 
 export type MemoryEntry = {
 	id: string;
@@ -228,6 +235,7 @@ export type MemoryEntry = {
 	origin: string;
 	source_ref: string | null;
 	supersedes_id: string | null;
+	evidence?: MemoryEvidence | null;
 	created_at: string | null;
 	status_changed_at: string | null;
 };

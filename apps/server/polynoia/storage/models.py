@@ -179,6 +179,10 @@ class ConversationRow(Base):
     merge_mode: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
     # Tool approval is independent of branch merging and OS isolation.
     approval_mode: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
+    # Research stage hint (literature/design/experiment/analysis/writing/delivery).
+    # Set by the orchestrator at human-confirmed stage handoffs; biases which
+    # memory kinds the context composer surfaces first. None = no bias.
+    stage: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=_utcnow, onupdate=_utcnow, nullable=False
@@ -481,9 +485,12 @@ class ConvMemoryRow(Base):
     # Who recorded it ("you" / an agent ULID). Indexed: shared.py's agent-level
     # memory read (list_agent_memory) filters by this across all convs.
     author_agent_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    # contract | decision | artifact — drives rendering/grouping in the layer.
+    # contract | decision | artifact | finding | episode — drives rendering/grouping.
     kind: Mapped[str] = mapped_column(String(32), nullable=False, default="decision")
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    # Evidence metadata for research memory cards (finding/episode):
+    # {confidence, evidence_paths, boundaries, retrieval_hints}. Null otherwise.
+    evidence: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="active", index=True
     )

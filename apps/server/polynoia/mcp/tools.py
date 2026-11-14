@@ -1707,22 +1707,29 @@ class _RememberTool(_ToolBase):
         "  · artifact — something you delivered (e.g. '顾屿 → api.py: GET/POST /todos')\n"
         "  · contract — a shared interface/spec ONLY when it is not part of a "
         "dispatch batch. For dispatch, put the shared spec in dispatch.contract; "
-        "the platform records it automatically.\n\n"
-        "Keep each entry one or two lines. Don't dump full file contents — "
-        "record the DECISION or the INTERFACE, not the implementation."
+        "the platform records it automatically.\n"
+        "  · finding — a reusable research conclusion backed by evidence "
+        "(e.g. '官方验证集下指标才可比'). Attach confidence + evidence_paths + "
+        "boundaries so later turns can judge and reuse it.\n"
+        "  · episode — a debugging/experiment lesson worth not rediscovering "
+        "(e.g. 'loss 不降是 metric 接线错了,不是学习率'). Record what was tried, "
+        "what happened, and the evidence paths.\n\n"
+        "Keep decision/artifact/contract entries one or two lines. finding/episode "
+        "entries: context → observation → interpretation → boundary, with evidence. "
+        "Don't dump full file contents or transient progress chatter."
     )
     input_schema: ClassVar[dict[str, Any]] = {
         "type": "object",
         "properties": {
             "kind": {
                 "type": "string",
-                "enum": ["decision", "artifact", "contract"],
+                "enum": ["decision", "artifact", "contract", "finding", "episode"],
                 "description": "What kind of shared fact this is.",
             },
             "content": {
                 "type": "string",
                 "maxLength": 8000,
-                "description": "The fact, 1-2 lines. Decision / interface, not implementation.",
+                "description": "The fact. Decision / interface, or an evidence-backed finding/lesson.",
             },
             "supersedes_id": {
                 "type": "string",
@@ -1731,6 +1738,34 @@ class _RememberTool(_ToolBase):
                     "Optional active memory id returned by recall. Replaces it "
                     "immutably; omit kind to inherit the original kind."
                 ),
+            },
+            "confidence": {
+                "type": "string",
+                "enum": ["low", "medium", "high"],
+                "description": "finding/episode only: how strong the evidence is.",
+            },
+            "evidence_paths": {
+                "type": "array",
+                "items": {"type": "string", "maxLength": 512},
+                "maxItems": 20,
+                "description": (
+                    "finding/episode only: workspace paths proving the claim "
+                    "(run files, logs, figures, verification reports)."
+                ),
+            },
+            "boundaries": {
+                "type": "string",
+                "maxLength": 1000,
+                "description": (
+                    "finding/episode only: where this conclusion does NOT apply "
+                    "(dataset/setup/scope limits). Prevents over-generalization."
+                ),
+            },
+            "retrieval_hints": {
+                "type": "array",
+                "items": {"type": "string", "maxLength": 128},
+                "maxItems": 10,
+                "description": "finding/episode only: keywords future turns would search by.",
             },
         },
         "required": ["content"],
@@ -1751,6 +1786,15 @@ class _RememberTool(_ToolBase):
         )
         if len(supersedes_id) > 26:
             return {"kind": "error", "error": "supersedes_id must be <= 26 characters"}
+        evidence: dict[str, Any] = {}
+        for key in ("confidence", "boundaries"):
+            value = args.get(key)
+            if isinstance(value, str) and value.strip():
+                evidence[key] = value.strip()
+        for key in ("evidence_paths", "retrieval_hints"):
+            value = args.get(key)
+            if isinstance(value, list) and value:
+                evidence[key] = value
         # Attribute to the WORKER ULID (turn_agent_id), not the static adapter id
         # ("claudeCode") — agent-level recall (ADR-019 list_agent_memory) filters
         # by the contact's real id, so rows authored as the adapter id were
@@ -1770,6 +1814,7 @@ class _RememberTool(_ToolBase):
                 "kind": kind,
                 "content": content,
                 "supersedes_id": supersedes_id or None,
+                "evidence": evidence or None,
             },
             label="remember",
         )
@@ -1780,17 +1825,20 @@ class _RecallTool(_ToolBase):
     is_concurrent_safe = True  # idempotent GET of shared memory
     description = (
         "Read the conversation's SHARED MEMORY right now — the contracts, "
-        "decisions, and artifacts your teammates have recorded (ADR-014). Use it "
-        "MID-TASK to check whether the locked contract changed or what a teammate "
-        "already delivered, WITHOUT waiting for your next turn. Optionally filter "
-        "by kind (contract / decision / artifact)."
+        "decisions, artifacts, findings and episodes your teammates have recorded "
+        "(ADR-014). Use it MID-TASK to check whether the locked contract changed, "
+        "what a teammate already delivered, or whether a finding/lesson already "
+        "answers your question BEFORE repeating work, WITHOUT waiting for your "
+        "next turn. Optionally filter by kind (contract / decision / artifact / "
+        "finding / episode). finding/episode entries carry evidence paths and "
+        "boundaries — respect the boundaries when reusing them."
     )
     input_schema: ClassVar[dict[str, Any]] = {
         "type": "object",
         "properties": {
             "kind": {
                 "type": "string",
-                "enum": ["decision", "artifact", "contract"],
+                "enum": ["decision", "artifact", "contract", "finding", "episode"],
                 "description": "Optional filter; omit to get everything.",
             },
         },
@@ -1806,6 +1854,193 @@ class _RecallTool(_ToolBase):
             params={"kind": kind} if kind else None,
             label="recall",
         )
+
+
+class _CheckMetricsTool(_ToolBase):
+    name = "check_metrics"
+    is_concurrent_safe = True  # read-only validation of two JSON surfaces
+    description = (
+        "Validate an experiment's metrics against the frozen baseline metric "
+        "contract (baselines/<id>/metric_contract.json). The contract's baseline "
+        "must be human-confirmed (baseline.status=confirmed|waived + decision_ref) "
+        "and the submission must report EVERY contract metric id with a finite "
+        "numeric value; extra metrics are allowed. Returns a structured verdict: "
+        "missing_metric_ids / non_numeric_metric_ids / contract_errors. Run this "
+        "BEFORE report() on any main experiment — a submission that fails the "
+        "contract is not a verified result. Do not edit the contract to make a "
+        "submission pass; contract changes are human decisions (remember "
+        "kind=decision)."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "contract_path": {
+                "type": "string",
+                "description": "Path to the baseline metric_contract.json in the workspace.",
+            },
+            "metrics": {
+                "type": "object",
+                "description": (
+                    "Flat {metric_id: number} submission. Alternative to metrics_path."
+                ),
+            },
+            "metrics_path": {
+                "type": "string",
+                "description": "Path to a JSON file holding the flat {metric_id: number} submission.",
+            },
+        },
+        "required": ["contract_path"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research.metric_contract import validate_submission
+
+        contract_path = args.get("contract_path")
+        if not isinstance(contract_path, str) or not contract_path.strip():
+            return {"kind": "error", "error": "contract_path must be a non-empty string"}
+        inline_metrics = args.get("metrics")
+        metrics_path = args.get("metrics_path")
+        if inline_metrics is None and metrics_path is None:
+            return {"kind": "error", "error": "provide metrics (object) or metrics_path (file)"}
+        if inline_metrics is not None and metrics_path is not None:
+            return {"kind": "error", "error": "provide only one of metrics / metrics_path"}
+
+        def _load_json(raw_path: str) -> tuple[Any, str | None]:
+            path = ctx._resolve_read(raw_path)
+            if not path.is_file():
+                return None, f"file not found: {raw_path}"
+            if path.stat().st_size > 1_000_000:
+                return None, f"file too large (>1MB): {raw_path}"
+            try:
+                return _json.loads(path.read_text(encoding="utf-8")), None
+            except (ValueError, UnicodeDecodeError) as exc:
+                return None, f"invalid JSON in {raw_path}: {exc}"
+
+        contract, err = _load_json(contract_path)
+        if err:
+            return {"kind": "error", "error": err}
+        if metrics_path is not None:
+            if not isinstance(metrics_path, str) or not metrics_path.strip():
+                return {"kind": "error", "error": "metrics_path must be a non-empty string"}
+            metrics, err = _load_json(metrics_path)
+            if err:
+                return {"kind": "error", "error": err}
+        else:
+            metrics = inline_metrics
+        verdict = validate_submission(contract, metrics)
+        return {"kind": "metric_check", **verdict}
+
+
+class _SearchBenchmarksTool(_ToolBase):
+    name = "search_benchmarks"
+    is_concurrent_safe = True  # read-only catalog scan + device-fit advice
+    description = (
+        "Search the BENCHMARK TASK catalog (科研任务目录) before fixing an "
+        "experiment plan. One YAML = one task; entries carry time_band, "
+        "difficulty, resource minimums and risk flags. Recommendations are "
+        "filtered against THIS machine (CPU/RAM auto-detected; GPU assumed 0 "
+        "unless you pass gpu_count) and your time budget, and entries with "
+        "risk_flags/risk_notes are NEVER recommended — surface them to the "
+        "user instead of silently picking them. Pass id for the full entry "
+        "(task_description, environment, download); add verify_path to check "
+        "a downloaded file against the entry's download.sha256. Empty result "
+        "= honest miss: design a custom task with the user instead of forcing "
+        "a bad fit. The catalog is advisory — downloads/runs still go through "
+        "bash with normal approval."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Keyword over name/description/tags, e.g. 'text classification'.",
+            },
+            "id": {
+                "type": "string",
+                "description": "Entry id from a previous search — returns the FULL entry.",
+            },
+            "max_hours": {
+                "type": "number",
+                "description": "Wall-clock budget in hours; tasks whose minimum estimate exceeds it are excluded.",
+            },
+            "difficulty": {
+                "type": "string",
+                "enum": ["easy", "medium", "hard", "expert"],
+                "description": "Restrict to one difficulty level.",
+            },
+            "gpu_count": {
+                "type": "integer",
+                "description": "GPUs actually available (default 0 — only pass what the user confirmed).",
+            },
+            "limit": {
+                "type": "integer",
+                "description": "Max results (1-20, default 10).",
+            },
+            "verify_path": {
+                "type": "string",
+                "description": "With id: workspace path of a downloaded archive to sha256-verify.",
+            },
+        },
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research import bench_catalog
+
+        entry_id = str(args.get("id") or "").strip()
+        verify_path = args.get("verify_path")
+        if verify_path is not None and not entry_id:
+            return {"kind": "error", "error": "verify_path requires id"}
+        catalog = bench_catalog.load_catalog()
+        entries, invalid = catalog["entries"], catalog["invalid"]
+
+        if entry_id:
+            entry = next((e for e in entries if e["id"] == entry_id), None)
+            if entry is None:
+                return {
+                    "kind": "error",
+                    "error": f"benchmark {entry_id!r} not found ({len(entries)} entries loaded)",
+                }
+            ctx.append_audit("bench.get", {"id": entry_id})
+            result: dict[str, Any] = {"kind": "benchmark", "entry": entry}
+            if verify_path is not None:
+                if not isinstance(verify_path, str) or not verify_path.strip():
+                    return {"kind": "error", "error": "verify_path must be a non-empty string"}
+                path = ctx._resolve_read(verify_path)
+                if not path.is_file():
+                    return {"kind": "error", "error": "file not found: " + verify_path}
+                expected = (entry.get("download") or {}).get("sha256") or ""
+                result["verification"] = bench_catalog.verify_sha256(path, expected)
+            return result
+
+        difficulty = args.get("difficulty")
+        if difficulty is not None and difficulty not in bench_catalog.DIFFICULTIES:
+            return {"kind": "error", "error": f"difficulty must be one of {bench_catalog.DIFFICULTIES}"}
+        max_minutes: int | None = None
+        if args.get("max_hours") is not None:
+            try:
+                hours = float(args["max_hours"])
+            except (TypeError, ValueError):
+                return {"kind": "error", "error": "max_hours must be a number"}
+            if hours <= 0:
+                return {"kind": "error", "error": "max_hours must be positive"}
+            max_minutes = int(hours * 60)
+        specs = bench_catalog.device_specs(gpu_count=int(args.get("gpu_count") or 0))
+        query = str(args.get("query") or "").strip()
+        ctx.append_audit("bench.search", {"query": query[:120], "difficulty": difficulty})
+        rec = bench_catalog.recommend(
+            entries,
+            query=query,
+            max_minutes=max_minutes,
+            difficulty=difficulty,
+            specs=specs,
+            limit=min(max(int(args.get("limit") or 10), 1), 20),
+        )
+        return {
+            "kind": "benchmark_matches",
+            "count": len(rec["results"]),
+            "invalid_entries": len(invalid),
+            **rec,
+        }
 
 
 class _SearchLiteratureTool(_ToolBase):
@@ -2126,6 +2361,59 @@ class _GetBudgetTool(_ToolBase):
         if isinstance(result, dict) and result.get("kind") == "error":
             return result
         return {"kind": "budget", **(result or {})}
+
+
+class _SetStageTool(_ToolBase):
+    name = "set_stage"
+    description = (
+        "Set this conversation's RESEARCH STAGE hint after a human-confirmed "
+        "stage handoff (literature / design / experiment / analysis / writing / "
+        "delivery). The stage biases which shared-memory kinds surface first: "
+        "experiment/analysis favor findings+episodes (reusable research "
+        "knowledge); writing/delivery favor the artifact evidence index. Pass "
+        "an empty string to clear. Coordination decision: orchestrator or solo "
+        "builder only, and only AFTER the human approves the handoff — never "
+        "auto-advance the stage on your own."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "stage": {
+                "type": "string",
+                "description": (
+                    "One of literature/design/experiment/analysis/writing/delivery; "
+                    "empty string clears the hint."
+                ),
+            },
+        },
+        "required": ["stage"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.storage.repo import CONVERSATION_STAGES
+
+        stage = args.get("stage")
+        if not isinstance(stage, str):
+            return {"kind": "error", "error": "stage must be a string"}
+        stage = stage.strip()
+        if stage and stage not in CONVERSATION_STAGES:
+            return {
+                "kind": "error",
+                "error": (
+                    f"invalid stage {stage!r}; expected one of "
+                    f"{sorted(CONVERSATION_STAGES)} or '' to clear"
+                ),
+            }
+        ctx.append_audit("stage.set", {"stage": stage or None})
+        result = await _callback_server(
+            f"/api/conversations/{ctx.conv_id}/stage",
+            method="PUT",
+            json={"stage": stage or None},
+            label="set_stage",
+        )
+        if isinstance(result, dict) and result.get("kind") == "error":
+            return result
+        return {"kind": "stage_set", "stage": stage or None}
 
 
 class _SearchTemplatesTool(_ToolBase):
@@ -2932,11 +3220,14 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _ContinueDiscussionTool,
         _RememberTool,
         _RecallTool,
+        _CheckMetricsTool,
+        _SearchBenchmarksTool,
         _SearchLiteratureTool,
         _VerifyCitationsTool,
         _SearchPapersTool,
         _SetBudgetTool,
         _GetBudgetTool,
+        _SetStageTool,
         _SearchTemplatesTool,
         _GetTemplateTool,
         _SaveTemplateTool,
@@ -2963,6 +3254,12 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
 _RETRIEVE = {"read", "grep", "glob"}  # look at the sandbox — everyone
 _RECALL = {"recall"}  # READ shared memory — everyone
 _LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ paper library + verify refs + external search — everyone
+# READ-ONLY metric-contract validation — everyone who can run an experiment
+# must be able to check its submission against the frozen baseline contract.
+_METRICS = {"check_metrics"}
+# READ-ONLY benchmark-task catalog — task selection advice is open to everyone
+# who can design/run an experiment (picking a task is still a human decision).
+_BENCH = {"search_benchmarks"}
 _REMEMBER = {"remember"}  # WRITE shared memory (ADR-014)
 _ASK = {"ask_user"}  # block + ask the user a question
 _MUTATE = {"write", "edit"}  # file-mutation: full write + targeted edit
@@ -2970,6 +3267,10 @@ _SHELL = {"bash", "run_background", "wait"}  # shell: run + background jobs
 _WORKER = {"report", "request_project_access"}  # worker hand-off: verdict + join-project ask
 # delegate to teammates. Orchestrator-only — workers don't sub-delegate.
 _ORCHESTRATE = {"dispatch", "discuss", "continue_discussion"}
+# research-stage hint (memory-injection bias). A coordination decision made at
+# human-confirmed stage handoffs: orchestrator + solo builder, NOT group workers
+# (same stance as _TEMPLATES_WRITE).
+_STAGE = {"set_stage"}
 # compute budget (spec 19.2). Freezing the ceiling is a coordination decision
 # (orchestrator-only, paired with the batch contract after the G6 approval gate);
 # reading status/ledger is read-only and also open to builders for cost reporting.
@@ -3004,11 +3305,14 @@ _TIER_ORCHESTRATOR = (
     _RETRIEVE
     | _RECALL
     | _LITERATURE
+    | _METRICS
+    | _BENCH
     | _REMEMBER
     | _ASK
     | _MUTATE
     | _SHELL
     | _ORCHESTRATE
+    | _STAGE
     | _RESOLVE
     | _BUDGET_WRITE
     | _BUDGET_READ
@@ -3022,11 +3326,14 @@ _TIER_BUILDER = (
     _RETRIEVE
     | _RECALL
     | _LITERATURE
+    | _METRICS
+    | _BENCH
     | _REMEMBER
     | _ASK
     | _MUTATE
     | _SHELL
     | _WORKER
+    | _STAGE
     | _RESOLVE
     | _BUDGET_READ
     | _TEMPLATES_READ
@@ -3034,7 +3341,7 @@ _TIER_BUILDER = (
 )
 _TIER_ORCHESTRATOR = _TIER_ORCHESTRATOR | _DELIVER
 _TIER_BUILDER = _TIER_BUILDER | _DELIVER
-_TIER_GROUP_MEMBER = _TIER_BUILDER - _DELIVER - _RESOLVE - _TEMPLATES_WRITE
+_TIER_GROUP_MEMBER = _TIER_BUILDER - _DELIVER - _RESOLVE - _TEMPLATES_WRITE - _STAGE
 ROLE_TOOLS: dict[str, set[str]] = {
     "orchestrator": _TIER_ORCHESTRATOR,
     "generalist": _TIER_BUILDER,

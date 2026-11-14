@@ -64,6 +64,14 @@ description: 结构化学术写作流水线：澄清 brief → 多视角大纲�
 1. **文件内标注**：稿件末尾加一段披露（LaTeX 用 `\section*{AI 生成披露}`，Markdown/docx 用同名小节），含：生成方式（AI 辅助起草，人类始终在环）、生成者、生成日期、人工评审状态（**已批准须引 G14/W9 关卡与决定**；否则如实写进行中/未标注）、数据不出本机。仅当用户显式要求才省略；绝不把 scope 夸大成"AI 独立产出"，未真批准不得写"已批准"。
 2. **平台记录**：`present` 交付时平台默认给稿件类文件（.docx/.pdf/.tex/.md）附披露记录并落 `AI-DISCLOSURE.md` sidecar。终稿批准后传 `ai_disclosure={"human_review":{"status":"approved","ref":"<G14/W9 或决定 id>"}}`；用户显式退出才传 `ai_disclosure=false`。文件内块与平台记录口径一致。
 
+## 阶段交接与持久产物
+
+**持久产物**：brief decision、冻结大纲 + 写作契约（引文件路径）、分节稿件（workspace 版本史）、`reviews/round-N.md`、`consistency.json`、BibTeX、AI-DISCLOSURE sidecar。上游 = experiment-data 的报告/对齐表（理工）或 literature-review 的证据矩阵（综述）。
+
+**下游交接（只建议，不自动跳）**：终稿经人审批后——①需要 LaTeX/PDF/出版图表/海报 → **scientific-delivery**（交接物 = 终稿路径 + 冻结契约（venue/引用体系）+ BibTeX + 图表与 run_id 索引 + 评审记录；排版不重新发明内容）；②markdown/docx 即终态 → 直接交付归档。外发（投稿/上传）永远人工确认。
+
+**阶段标记**：本技能进行中 `set_stage('writing')`；终稿批准、人确认走排版后设 `delivery`。写作/交付阶段记忆注入优先产物证据索引。
+
 ## 红线
 
 - 不编造参考文献、数据、引文；[证据不足] 的主张不得写成结论。

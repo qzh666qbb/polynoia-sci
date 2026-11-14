@@ -40,6 +40,8 @@ const KIND_KEYS: Record<MemoryKind, TKey> = {
 	contract: "memoryKindContract",
 	decision: "memoryKindDecision",
 	artifact: "memoryKindArtifact",
+	finding: "memoryKindFinding",
+	episode: "memoryKindEpisode",
 };
 
 const STATUS_KEYS: Record<MemoryEntry["status"], TKey> = {
@@ -56,7 +58,13 @@ const ORIGIN_KEYS: Record<string, TKey> = {
 };
 
 export function isKnownMemoryKind(kind: string): kind is MemoryKind {
-	return kind === "contract" || kind === "decision" || kind === "artifact";
+	return (
+		kind === "contract" ||
+		kind === "decision" ||
+		kind === "artifact" ||
+		kind === "finding" ||
+		kind === "episode"
+	);
 }
 
 export function mergeMemoryEntries(
@@ -699,6 +707,38 @@ export function MemoryInspectorModal({ conv, onClose }: Props) {
 												<div className="mt-2 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-[var(--color-fg-2)]">
 													{entry.content}
 												</div>
+												{entry.evidence &&
+													(entry.evidence.confidence ||
+														(entry.evidence.evidence_paths ?? []).length > 0 ||
+														entry.evidence.boundaries) && (
+														<div className="mt-1.5 space-y-0.5 text-[10.5px] text-[var(--color-fg-3)]">
+															{entry.evidence.confidence && (
+																<div>
+																	{t("memoryEvidenceConfidence", lang)}:{" "}
+																	{t(
+																		entry.evidence.confidence === "high"
+																			? "memoryConfidenceHigh"
+																			: entry.evidence.confidence === "medium"
+																				? "memoryConfidenceMedium"
+																				: "memoryConfidenceLow",
+																		lang,
+																	)}
+																</div>
+															)}
+															{(entry.evidence.evidence_paths ?? []).length > 0 && (
+																<div className="break-all">
+																	{t("memoryEvidencePaths", lang)}:{" "}
+																	{(entry.evidence.evidence_paths ?? []).join(", ")}
+																</div>
+															)}
+															{entry.evidence.boundaries && (
+																<div>
+																	{t("memoryEvidenceBoundaries", lang)}:{" "}
+																	{entry.evidence.boundaries}
+																</div>
+															)}
+														</div>
+													)}
 												{(entry.source_ref ||
 													entry.supersedes_id ||
 													successorId) && (

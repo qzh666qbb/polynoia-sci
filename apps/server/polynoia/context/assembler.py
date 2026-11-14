@@ -27,6 +27,7 @@ from polynoia.context.ledger import _format_message_body, build_activity_ledger_
 from polynoia.context.membership import build_membership_layer
 from polynoia.context.orchestrator import build_orchestrator_protocol_layer
 from polynoia.context.shared import build_shared_memory_layer, member_role_for
+from polynoia.context.spine import build_resume_spine_layer
 from polynoia.storage.repo import get_conversation, list_agents, list_pinned_messages
 
 
@@ -138,6 +139,14 @@ async def build_context_for_turn(
     shared = await build_shared_memory_layer(db, conv_id, agent_id=agent_id)
     if shared is not None:
         layers.append(shared)
+
+    # L5b — resume spine: on a rebuild for an ongoing conversation, re-anchor
+    # the latest user instruction + active runs + live background processes.
+    spine = await build_resume_spine_layer(
+        db, conv_id, exclude_message_id=exclude_message_id
+    )
+    if spine is not None:
+        layers.append(spine)
 
     history = await build_conv_history_layer(
         db,

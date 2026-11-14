@@ -1,0 +1,60 @@
+schema_version: 1
+id: text.20newsgroups
+name: 20 Newsgroups Text Classification
+version: 0.1.0
+
+one_line: ~18k newsgroup posts across 20 topics — a real CPU-friendly text-classification benchmark with TF-IDF baselines.
+task_description: >
+  Classify newsgroup documents into 20 topics (train/test split by date,
+  ~11.3k train / ~7.5k test). Strong linear baselines (TF-IDF + linear SVM /
+  logistic regression) reach ~0.85 macro-F1 on CPU within an hour, leaving
+  honest headroom for feature or model improvements. A good first real NLP
+  task when no GPU is available.
+
+task_mode: evaluation_driven
+requires_execution: true
+requires_paper: false
+
+capability_tags:
+  - text_classification
+  - nlp_baseline
+time_band: 30-90m
+cost_band: low
+difficulty: medium
+data_access: public
+
+snapshot_status: runnable
+support_level: turnkey
+
+resources:
+  minimum:
+    cpu_cores: 2
+    ram_gb: 4
+    disk_gb: 2
+    gpu_count: 0
+  recommended:
+    cpu_cores: 4
+    ram_gb: 8
+    disk_gb: 2
+    gpu_count: 0
+
+primary_outputs:
+  - metrics.json (macro-F1 / accuracy on the official test split)
+  - per-topic confusion analysis
+
+dataset_download:
+  primary_method: sklearn.datasets.fetch_20newsgroups (cached download on first use)
+  notes:
+    - Use subset="all" and the official train/test split; remove headers/footers/quotes to avoid topic leakage.
+
+environment:
+  python: ">=3.10"
+  key_packages:
+    - scikit-learn
+  notes:
+    - First fetch downloads ~14MB; subsequent runs use the local cache.
+
+recommended_when:
+  - You need a genuine text-classification benchmark that still fits a CPU-only machine and a sub-2h budget.
+not_recommended_when:
+  - The research question targets modern LLM behavior — TF-IDF-era baselines will not answer it.

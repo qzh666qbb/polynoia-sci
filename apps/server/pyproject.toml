@@ -25,6 +25,7 @@ dependencies = [
     "pymupdf>=1.24.0",
     "numpy>=1.26",
     "fastembed>=0.3.6",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]

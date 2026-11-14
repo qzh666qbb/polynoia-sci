@@ -43,6 +43,10 @@ DELIVER = {"present"}
 RETRIEVE = {"read", "grep", "glob"}
 RECALL = {"recall"}
 LITERATURE = {"search_literature", "verify_citations", "search_papers"}
+# Read-only metric-contract validation rides every builder tier (incl. workers).
+METRICS = {"check_metrics"}
+# Read-only benchmark-task catalog — selection advice for everyone.
+BENCH = {"search_benchmarks"}
 WORKER = {"report", "request_project_access"}
 # compute budget (spec 19.2): freezing the ceiling is orchestrator-only; reading
 # status/ledger is read-only and rides the builder tier (incl. group workers).
@@ -53,6 +57,9 @@ BUDGET_READ = {"get_budget"}
 # builder, paired with T1), NOT a group worker.
 TEMPLATES_READ = {"search_templates", "get_template"}
 TEMPLATES_WRITE = {"save_template"}
+# research-stage hint: coordination decision at human-confirmed handoffs —
+# orchestrator + solo builder, NOT group workers (same stance as templates).
+STAGE = {"set_stage"}
 
 # Tools that constitute a privilege escalation if a restricted/unknown role can
 # reach them: anything that mutates the repo, runs a shell, sub-delegates work,
@@ -106,7 +113,7 @@ def test_group_member_exact_set():
     conflict arbitration. A drift in either direction (gaining present/resolve,
     or losing report) is caught."""
     expected = (
-        RETRIEVE | RECALL | LITERATURE | {"remember"} | {"ask_user"}
+        RETRIEVE | RECALL | LITERATURE | METRICS | BENCH | {"remember"} | {"ask_user"}
         | MUTATE | SHELL | WORKER | BUDGET_READ | TEMPLATES_READ
     )
     assert _names("group_member") == expected
@@ -265,9 +272,9 @@ def test_generalist_exact_set():
     """Pin the EXACT generalist (solo/DM builder) toolset: full mutate + shell +
     worker hand-off + present + resolve, but NO orchestration."""
     expected = (
-        RETRIEVE | RECALL | LITERATURE | {"remember"} | {"ask_user"}
+        RETRIEVE | RECALL | LITERATURE | METRICS | BENCH | {"remember"} | {"ask_user"}
         | MUTATE | SHELL | WORKER | RESOLVE | DELIVER | BUDGET_READ
-        | TEMPLATES_READ | TEMPLATES_WRITE
+        | TEMPLATES_READ | TEMPLATES_WRITE | STAGE
     )
     assert _names("generalist") == expected
 
@@ -332,6 +339,24 @@ def test_save_template_is_coordinator_or_solo_builder_only():
     for tool in TEMPLATES_READ:
         read_holders = {role for role in ROLE_TOOLS if tool in ROLE_TOOLS[role]}
         assert read_holders == {"orchestrator", "generalist", "group_member"}
+
+
+def test_set_stage_is_coordinator_or_solo_builder_only():
+    """The research-stage hint biases every member's memory injection, so it is
+    a coordination decision made at human-confirmed handoffs: orchestrator +
+    solo builder may set it; a group worker may not move the whole group's
+    stage unilaterally."""
+    holders = {role for role in ROLE_TOOLS if "set_stage" in ROLE_TOOLS[role]}
+    assert holders == {"orchestrator", "generalist"}
+    assert "set_stage" not in _names("group_member")
+
+
+def test_search_benchmarks_is_read_only_for_every_role():
+    """The benchmark-task catalog is advisory, read-only selection input (like
+    the literature library): every structural role may search it. Picking a
+    task remains a human decision — the tool itself mutates nothing."""
+    holders = {role for role in ROLE_TOOLS if "search_benchmarks" in ROLE_TOOLS[role]}
+    assert holders == {"orchestrator", "generalist", "group_member"}
 
 
 # ── (8) Runtime downgrade wiring (tool_policy → ROLE_TOOLS) ───────────────────

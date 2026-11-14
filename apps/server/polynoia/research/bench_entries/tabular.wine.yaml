@@ -1,0 +1,59 @@
+schema_version: 1
+id: tabular.wine
+name: UCI Wine Classification
+version: 0.1.0
+
+one_line: 178-sample 3-class chemical-analysis classification — a slightly harder CPU-only tabular step up from iris.
+task_description: >
+  Classify wines from three cultivars using 13 chemical measurements
+  (178 samples). A small but less trivially separable dataset than iris:
+  feature scaling and model choice actually matter, which makes it a useful
+  second rung for comparing baselines under a frozen metric contract.
+
+task_mode: evaluation_driven
+requires_execution: true
+requires_paper: false
+
+capability_tags:
+  - tabular_classification
+  - feature_scaling
+time_band: 15-45m
+cost_band: very_low
+difficulty: easy
+data_access: public
+
+snapshot_status: runnable
+support_level: turnkey
+
+resources:
+  minimum:
+    cpu_cores: 1
+    ram_gb: 2
+    disk_gb: 1
+    gpu_count: 0
+  recommended:
+    cpu_cores: 2
+    ram_gb: 4
+    disk_gb: 1
+    gpu_count: 0
+
+primary_outputs:
+  - metrics.json (accuracy / macro-F1 on a held-out split)
+  - baseline-comparison table
+
+download:
+  url: https://archive.ics.uci.edu/ml/machine-learning-databases/wine/wine.data
+  local_dir_name: tabular.wine
+
+environment:
+  python: ">=3.10"
+  key_packages:
+    - scikit-learn
+    - pandas
+  notes:
+    - Raw CSV without header; first column is the class label (1-3), remaining 13 are features.
+
+recommended_when:
+  - You want a small tabular task where preprocessing choices measurably change results.
+not_recommended_when:
+  - The study needs statistical power — 178 samples make small differences noise.

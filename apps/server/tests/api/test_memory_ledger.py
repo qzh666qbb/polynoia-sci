@@ -7,7 +7,9 @@ from starlette.requests import Request
 from polynoia.api.conversations_routes import (
     MemoryCreateRequest,
     MemorySupersedeRequest,
+    StageSet,
     get_conv_memory,
+    put_conv_stage,
     record_agent_conv_memory,
     record_conv_memory,
     revoke_conv_memory,
@@ -168,3 +170,51 @@ async def test_regular_member_cannot_replace_contract(fresh_db) -> None:
             _internal_request(conv_id, "bob"),
         )
     assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_stage_route_sets_clears_and_invalidates_sessions(fresh_db) -> None:
+    conv_id = new_ulid()
+    async with SessionLocal() as db:
+        await storage_repo.create_conversation(
+            db,
+            Conversation(
+                id=conv_id,
+                title="stage",
+                members=["you", "alice"],
+                group=True,
+                orchestrator_member_id="alice",
+            ),
+        )
+        await storage_repo.bind_harness_session(
+            db,
+            conv_id=conv_id,
+            agent_id="alice",
+            adapter_id="qwenCode",
+            model="test",
+            workspace_id=None,
+            acp_session_id="acp-stage",
+            fingerprint="f" * 64,
+            delivered_through_seq=1,
+            capabilities={},
+            resumed=False,
+            state="idle",
+        )
+        await db.commit()
+
+    result = await put_conv_stage(conv_id, StageSet(stage="experiment"))
+    assert result == {"ok": True, "stage": "experiment"}
+    async with SessionLocal() as db:
+        conv = await storage_repo.get_conversation(db, conv_id)
+        assert conv.stage == "experiment"
+        binding = await storage_repo.get_harness_session(db, conv_id, "alice")
+        assert binding is not None and binding.state == "invalidated"
+
+    cleared = await put_conv_stage(conv_id, StageSet(stage=None))
+    assert cleared == {"ok": True, "stage": None}
+    async with SessionLocal() as db:
+        assert (await storage_repo.get_conversation(db, conv_id)).stage is None
+
+    with pytest.raises(HTTPException) as exc:
+        await put_conv_stage(new_ulid(), StageSet(stage="writing"))
+    assert exc.value.status_code == 404

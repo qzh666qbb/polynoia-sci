@@ -1,0 +1,59 @@
+schema_version: 1
+id: tabular.iris
+name: UCI 鸢尾花分类
+version: 0.1.0
+
+one_line: 150 条样本的经典三分类表格任务——纯 CPU 即可跑通完整实验闭环的冒烟基准。
+task_description: >
+  在 UCI Iris 数据集（150 条样本、4 个数值特征、3 个类别）上训练并评估分类器。
+  适合在投入更大任务之前，用它端到端验证整条实验管线：数据切分、基线、
+  指标契约、训练、评估、图表。结果只作为管线正确性检查，不构成科研贡献。
+
+task_mode: evaluation_driven
+requires_execution: true
+requires_paper: false
+
+capability_tags:
+  - tabular_classification
+  - baseline_sanity
+time_band: 10-30m
+cost_band: very_low
+difficulty: easy
+data_access: public
+
+snapshot_status: runnable
+support_level: turnkey
+
+resources:
+  minimum:
+    cpu_cores: 1
+    ram_gb: 2
+    disk_gb: 1
+    gpu_count: 0
+  recommended:
+    cpu_cores: 2
+    ram_gb: 4
+    disk_gb: 1
+    gpu_count: 0
+
+primary_outputs:
+  - metrics.json（留出集 accuracy / macro-F1）
+  - 混淆矩阵图
+
+download:
+  url: https://archive.ics.uci.edu/ml/machine-learning-databases/iris/iris.data
+  local_dir_name: tabular.iris
+
+environment:
+  python: ">=3.10"
+  key_packages:
+    - scikit-learn
+    - pandas
+    - matplotlib
+  notes:
+    - 原始 CSV 无表头；列顺序为 sepal_length, sepal_width, petal_length, petal_width, species。
+
+recommended_when:
+  - 需要在纯 CPU 机器上快速端到端检查实验闭环。
+not_recommended_when:
+  - 研究问题需要有真实提升空间的数据集——iris 准确率接近 97% 即饱和。

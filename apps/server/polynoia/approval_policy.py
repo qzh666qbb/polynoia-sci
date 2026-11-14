@@ -25,8 +25,9 @@ APPROVAL_TTL_SECONDS = 600
 _COLLABORATION = {
     "dispatch", "discuss", "continue_discussion", "remember", "recall",
     "report", "ask_user", "request_project_access", "present", "search_literature",
+    "set_stage",
 }
-_READ_TOOLS = {"read", "grep", "glob", "wait"}
+_READ_TOOLS = {"read", "grep", "glob", "wait", "check_metrics", "search_benchmarks"}
 _SENSITIVE_NAMES = {
     ".git", ".polynoia", ".ssh", ".aws", ".config", ".claude", ".codex",
     ".opencode", "credentials.json", "id_rsa", "id_ed25519", "AGENTS.md", "CLAUDE.md",
@@ -138,8 +139,12 @@ def classify_tool(mode: str, tool: str, arguments: dict[str, Any]) -> ApprovalDe
         return ApprovalDecision(False, "unrestricted")
     if tool in _COLLABORATION:
         return ApprovalDecision(False, "collaboration")
-    path = arguments.get("path", "")
-    if isinstance(path, str) and sensitive_path(path):
+    path_args = [arguments.get("path", "")]
+    if tool == "check_metrics":
+        path_args += [arguments.get("contract_path", ""), arguments.get("metrics_path", "")]
+    if tool == "search_benchmarks":
+        path_args += [arguments.get("verify_path", "")]
+    if any(isinstance(p, str) and sensitive_path(p) for p in path_args):
         return ApprovalDecision(True, "sensitive_path")
     if tool in _READ_TOOLS:
         return ApprovalDecision(False, "read_only")

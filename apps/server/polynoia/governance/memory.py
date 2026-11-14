@@ -59,6 +59,10 @@ def claim_from_conv_memory_row(row: Any) -> MemoryClaim:
     author = resolve_principal(row.author_agent_id)
     owner_id = author.id if author else None
     status = _LEGACY_STATUS.get(row.status, ClaimStatus.ACTIVE)
+    evidence = getattr(row, "evidence", None) or {}
+    source_refs = ([row.source_ref] if row.source_ref else []) + [
+        str(p) for p in (evidence.get("evidence_paths") or [])
+    ]
     return MemoryClaim(
         id=row.id,
         conv_id=row.conv_id,
@@ -69,7 +73,7 @@ def claim_from_conv_memory_row(row: Any) -> MemoryClaim:
         sensitivity=Sensitivity.INTERNAL,
         status=status,
         origin=row.origin,
-        source_refs=[row.source_ref] if row.source_ref else [],
+        source_refs=source_refs,
         supersedes_id=row.supersedes_id,
         created_at=row.created_at,
         status_changed_at=row.status_changed_at,

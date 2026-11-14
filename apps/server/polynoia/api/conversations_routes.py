@@ -58,19 +58,30 @@ MAX_DRAFT_ATTACHMENTS_JSON_BYTES = 80_000
 MAX_DRAFT_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
 
+class MemoryEvidence(BaseModel):
+    """Evidence metadata for research memory cards (finding/episode)."""
+
+    confidence: Literal["low", "medium", "high"] | None = None
+    evidence_paths: list[str] = Field(default_factory=list, max_length=20)
+    boundaries: str | None = Field(default=None, max_length=1_000)
+    retrieval_hints: list[str] = Field(default_factory=list, max_length=10)
+
+
 class MemoryCreateRequest(BaseModel):
-    kind: Literal["contract", "decision", "artifact"] | None = None
+    kind: Literal["contract", "decision", "artifact", "finding", "episode"] | None = None
     content: str = Field(min_length=1, max_length=storage_repo.MAX_MEMORY_CONTENT_CHARS)
     # Accepted for wire compatibility only. Public calls are always attributed
     # to the user; controlled MCP calls use the authenticated internal route.
     author_agent_id: str | None = Field(default=None, max_length=64)
     source_ref: str | None = Field(default=None, max_length=64)
     supersedes_id: str | None = Field(default=None, max_length=26)
+    evidence: MemoryEvidence | None = None
 
 
 class MemorySupersedeRequest(BaseModel):
     content: str = Field(min_length=1, max_length=storage_repo.MAX_MEMORY_CONTENT_CHARS)
-    kind: Literal["contract", "decision", "artifact"] | None = None
+    kind: Literal["contract", "decision", "artifact", "finding", "episode"] | None = None
+    evidence: MemoryEvidence | None = None
 
 
 class DeletionCreateRequest(BaseModel):
@@ -99,6 +110,7 @@ def _memory_entry(row) -> dict:
         "origin": row.origin,
         "source_ref": row.source_ref,
         "supersedes_id": row.supersedes_id,
+        "evidence": row.evidence,
         "created_at": _utc_iso(row.created_at),
         "status_changed_at": _utc_iso(row.status_changed_at),
     }
@@ -243,6 +255,7 @@ async def _append_or_supersede_memory(
             content=body.content,
             origin=origin,
             source_ref=body.source_ref,
+            evidence=body.evidence.model_dump() if body.evidence else None,
         )
         await _gate_write(mid)
         return mid, "created", affected_agents
@@ -271,6 +284,9 @@ async def _append_or_supersede_memory(
         content=body.content,
         origin=origin,
         source_ref=body.source_ref or target.id,
+        evidence=(
+            body.evidence.model_dump() if body.evidence is not None else target.evidence
+        ),
     )
     if successor_id is None:
         raise HTTPException(status_code=409, detail="memory is no longer active")
@@ -547,7 +563,7 @@ async def record_agent_conv_memory(
 @router.get("/api/conversations/{conv_id}/memory")
 async def get_conv_memory(
     conv_id: str,
-    kind: Literal["contract", "decision", "artifact"] | None = None,
+    kind: Literal["contract", "decision", "artifact", "finding", "episode"] | None = None,
     include_inactive: bool = False,
     view: Literal["context", "active", "history"] = "context",
     limit: int = 100,
@@ -681,6 +697,9 @@ async def supersede_conv_memory(
                 content=body.content,
                 origin="user",
                 source_ref=memory_id,
+                evidence=(
+                    body.evidence.model_dump() if body.evidence is not None else target.evidence
+                ),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1122,3 +1141,22 @@ async def delete_conv_budget(conv_id: str):
 
     await budget.clear_budget(conv_id)
     return {"active": False}
+
+
+class StageSet(BaseModel):
+    stage: (
+        Literal["literature", "design", "experiment", "analysis", "writing", "delivery"] | None
+    ) = None
+
+
+@router.put("/api/conversations/{conv_id}/stage")
+async def put_conv_stage(conv_id: str, body: StageSet):
+    """Research-stage hint: biases memory injection; rebuilds sessions so the
+    new bias lands on the next turn (same invalidation path as memory edits)."""
+    async with SessionLocal() as session:
+        ok = await storage_repo.set_stage(session, conv_id, body.stage)
+        if not ok:
+            raise HTTPException(status_code=404, detail="conversation not found")
+        await storage_repo.invalidate_harness_sessions(session, conv_id=conv_id)
+        await session.commit()
+    return {"ok": True, "stage": body.stage}

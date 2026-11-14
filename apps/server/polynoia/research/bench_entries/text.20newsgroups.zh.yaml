@@ -1,0 +1,59 @@
+schema_version: 1
+id: text.20newsgroups
+name: 20 Newsgroups 文本分类
+version: 0.1.0
+
+one_line: 约 1.8 万篇新闻组帖子、20 个主题——CPU 可跑的真实文本分类基准，TF-IDF 基线即可起步。
+task_description: >
+  将新闻组文档分到 20 个主题（按日期划分官方训练/测试集，约 11.3k / 7.5k）。
+  强线性基线（TF-IDF + 线性 SVM / 逻辑回归）在 CPU 上一小时内可达约 0.85
+  macro-F1，为特征或模型改进留出诚实的提升空间。没有 GPU 时的第一个
+  真实 NLP 任务的合适选择。
+
+task_mode: evaluation_driven
+requires_execution: true
+requires_paper: false
+
+capability_tags:
+  - text_classification
+  - nlp_baseline
+time_band: 30-90m
+cost_band: low
+difficulty: medium
+data_access: public
+
+snapshot_status: runnable
+support_level: turnkey
+
+resources:
+  minimum:
+    cpu_cores: 2
+    ram_gb: 4
+    disk_gb: 2
+    gpu_count: 0
+  recommended:
+    cpu_cores: 4
+    ram_gb: 8
+    disk_gb: 2
+    gpu_count: 0
+
+primary_outputs:
+  - metrics.json（官方测试集 macro-F1 / accuracy）
+  - 分主题混淆分析
+
+dataset_download:
+  primary_method: sklearn.datasets.fetch_20newsgroups（首次使用时下载并缓存）
+  notes:
+    - 使用 subset="all" 与官方训练/测试切分；去除 headers/footers/quotes 以避免主题泄漏。
+
+environment:
+  python: ">=3.10"
+  key_packages:
+    - scikit-learn
+  notes:
+    - 首次抓取约下载 14MB；之后走本地缓存。
+
+recommended_when:
+  - 需要一个 CPU 机器 + 2 小时以内预算就能完成的真实文本分类基准。
+not_recommended_when:
+  - 研究问题指向现代 LLM 行为——TF-IDF 时代的基线回答不了它。

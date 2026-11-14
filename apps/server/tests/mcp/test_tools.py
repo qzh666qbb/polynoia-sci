@@ -167,7 +167,145 @@ async def test_remember_forwards_immutable_supersede_compatibility(ctx, monkeypa
         "kind": None,
         "content": "replacement",
         "supersedes_id": "01ABCDEFGHIJKLMNOPQRSTUVWX",
+        "evidence": None,
     }
+
+
+@pytest.mark.asyncio
+async def test_remember_forwards_research_card_evidence(ctx, monkeypatch) -> None:
+    captured: dict = {}
+
+    async def callback(path, **kwargs):
+        captured.update({"path": path, **kwargs})
+        return {"kind": "remembered", "id": "finding-1"}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    result = await TOOL_REGISTRY["remember"].execute(
+        ctx,
+        {
+            "kind": "finding",
+            "content": "官方验证集下指标才可比",
+            "confidence": "high",
+            "evidence_paths": ["runs/R-001.md"],
+            "boundaries": "仅限官方划分",
+            "retrieval_hints": ["metric contract"],
+        },
+    )
+
+    assert result["id"] == "finding-1"
+    assert captured["json"]["kind"] == "finding"
+    assert captured["json"]["evidence"] == {
+        "confidence": "high",
+        "evidence_paths": ["runs/R-001.md"],
+        "boundaries": "仅限官方划分",
+        "retrieval_hints": ["metric contract"],
+    }
+
+    schema = TOOL_REGISTRY["remember"].input_schema
+    assert set(schema["properties"]["kind"]["enum"]) == {
+        "decision",
+        "artifact",
+        "contract",
+        "finding",
+        "episode",
+    }
+    assert set(TOOL_REGISTRY["recall"].input_schema["properties"]["kind"]["enum"]) == {
+        "decision",
+        "artifact",
+        "contract",
+        "finding",
+        "episode",
+    }
+
+
+@pytest.mark.asyncio
+async def test_set_stage_forwards_validates_and_clears(ctx, monkeypatch) -> None:
+    captured: dict = {}
+
+    async def callback(path, **kwargs):
+        captured.update({"path": path, **kwargs})
+        return {"ok": True, "stage": kwargs["json"]["stage"]}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    result = await TOOL_REGISTRY["set_stage"].execute(ctx, {"stage": "experiment"})
+    assert result == {"kind": "stage_set", "stage": "experiment"}
+    assert captured["path"] == f"/api/conversations/{ctx.conv_id}/stage"
+    assert captured["method"] == "PUT"
+    assert captured["json"] == {"stage": "experiment"}
+
+    cleared = await TOOL_REGISTRY["set_stage"].execute(ctx, {"stage": ""})
+    assert cleared == {"kind": "stage_set", "stage": None}
+    assert captured["json"] == {"stage": None}
+
+    bad = await TOOL_REGISTRY["set_stage"].execute(ctx, {"stage": "hacking"})
+    assert bad["kind"] == "error"
+    non_string = await TOOL_REGISTRY["set_stage"].execute(ctx, {"stage": 5})
+    assert non_string["kind"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_search_benchmarks_seed_catalog_detail_and_validation(ctx, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr("polynoia.settings.settings.polynoia_home", tmp_path / "home")
+    res = await TOOL_REGISTRY["search_benchmarks"].execute(ctx, {})
+    assert res["kind"] == "benchmark_matches"
+    assert res["count"] == 3  # seed catalog: iris / wine / 20newsgroups, all CPU-runnable
+    assert res["invalid_entries"] == 0
+    assert res["excluded_risky"] == 0
+    assert all(r["device_fit"] for r in res["results"])
+
+    detail = await TOOL_REGISTRY["search_benchmarks"].execute(ctx, {"id": "tabular.iris"})
+    assert detail["kind"] == "benchmark"
+    assert detail["entry"]["name"] == "UCI 鸢尾花分类"  # default locale is zh
+
+    missing = await TOOL_REGISTRY["search_benchmarks"].execute(ctx, {"id": "no.such"})
+    assert missing["kind"] == "error"
+    orphan_verify = await TOOL_REGISTRY["search_benchmarks"].execute(
+        ctx, {"verify_path": "x.zip"}
+    )
+    assert orphan_verify["kind"] == "error"
+    bad_diff = await TOOL_REGISTRY["search_benchmarks"].execute(ctx, {"difficulty": "trivial"})
+    assert bad_diff["kind"] == "error"
+    bad_hours = await TOOL_REGISTRY["search_benchmarks"].execute(ctx, {"max_hours": -1})
+    assert bad_hours["kind"] == "error"
+    # 12-minute budget: only iris's lower bound (10m) fits; wine (15m) and
+    # 20newsgroups (30m) lower bounds exceed it and are excluded.
+    tight = await TOOL_REGISTRY["search_benchmarks"].execute(ctx, {"max_hours": 0.2})
+    assert [r["id"] for r in tight["results"]] == ["tabular.iris"]
+
+
+@pytest.mark.asyncio
+async def test_search_benchmarks_verifies_download_sha256(ctx, monkeypatch, tmp_path) -> None:
+    import hashlib
+
+    home = tmp_path / "home"
+    monkeypatch.setattr("polynoia.settings.settings.polynoia_home", home)
+    payload = "fake benchmark bundle\n"
+    digest = hashlib.sha256(payload.encode()).hexdigest()
+    catalog_dir = home / "bench_catalog"
+    catalog_dir.mkdir(parents=True)
+    (catalog_dir / "custom.bench.yaml").write_text(
+        f"name: Custom\nid: custom.bench\ndownload:\n  url: https://example.com/b.zip\n  sha256: {digest}\n",
+        encoding="utf-8",
+    )
+    await TOOL_REGISTRY["write"].execute(ctx, {"path": "b.zip", "content": payload})
+    ok = await TOOL_REGISTRY["search_benchmarks"].execute(
+        ctx, {"id": "custom.bench", "verify_path": "b.zip"}
+    )
+    assert ok["kind"] == "benchmark"
+    assert ok["verification"]["verified"] is True
+
+    await TOOL_REGISTRY["write"].execute(ctx, {"path": "b.zip", "content": "tampered\n"})
+    bad = await TOOL_REGISTRY["search_benchmarks"].execute(
+        ctx, {"id": "custom.bench", "verify_path": "b.zip"}
+    )
+    assert bad["verification"]["verified"] is False
+    missing = await TOOL_REGISTRY["search_benchmarks"].execute(
+        ctx, {"id": "custom.bench", "verify_path": "absent.zip"}
+    )
+    assert missing["kind"] == "error"
+    # user-dir entries merge with the seed catalog
+    listed = await TOOL_REGISTRY["search_benchmarks"].execute(ctx, {"query": "custom"})
+    assert [r["id"] for r in listed["results"]] == ["custom.bench"]
 
 
 @pytest.mark.asyncio
@@ -533,7 +671,7 @@ def test_is_concurrent_safe_surfaces_as_readonly_hint() -> None:
     rest, so this one flag gives claude isConcurrentSafe batching (keeps Pro login).
     Read-only/idempotent tools are safe; anything that mutates state is a barrier.
     """
-    SAFE = {"read", "grep", "glob", "recall", "wait", "search_literature", "verify_citations", "search_papers", "get_budget", "search_templates", "get_template"}
+    SAFE = {"read", "grep", "glob", "recall", "wait", "search_literature", "verify_citations", "search_papers", "get_budget", "search_templates", "get_template", "check_metrics", "search_benchmarks"}
     for name, tool in TOOL_REGISTRY.items():
         hint = tool.spec().annotations.readOnlyHint
         assert hint == tool.is_concurrent_safe, f"{name}: spec hint != flag"

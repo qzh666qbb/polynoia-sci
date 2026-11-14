@@ -10,12 +10,75 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from polynoia.domain.entities import new_ulid
 from polynoia.storage.models import ConversationRow, ConvMemoryRow
 
-MEMORY_KINDS = frozenset({"contract", "decision", "artifact"})
+MEMORY_KINDS = frozenset({"contract", "decision", "artifact", "finding", "episode"})
 MEMORY_ORIGINS = frozenset({"legacy", "agent", "dispatch", "user"})
 MEMORY_STATUSES = frozenset({"active", "superseded", "revoked", "deleted"})
 MAX_MEMORY_CONTENT_CHARS = 8_000
 MAX_MEMORY_AUTHOR_CHARS = 64
 MAX_MEMORY_SOURCE_REF_CHARS = 64
+EVIDENCE_CONFIDENCE_LEVELS = frozenset({"low", "medium", "high"})
+MAX_EVIDENCE_PATHS = 20
+MAX_EVIDENCE_PATH_CHARS = 512
+MAX_EVIDENCE_BOUNDARIES_CHARS = 1_000
+MAX_RETRIEVAL_HINTS = 10
+MAX_RETRIEVAL_HINT_CHARS = 128
+
+
+def _normalized_evidence(evidence: dict | None) -> dict | None:
+    """Validate the research-card evidence payload; empty payloads become None.
+
+    Shape: {confidence: low|medium|high, evidence_paths: [str], boundaries: str,
+    retrieval_hints: [str]}. Every field is optional; unknown keys are dropped.
+    """
+    if evidence is None:
+        return None
+    if not isinstance(evidence, dict):
+        raise ValueError("memory evidence must be an object")
+    out: dict = {}
+    confidence = evidence.get("confidence")
+    if confidence is not None:
+        confidence = str(confidence).strip()
+        if confidence not in EVIDENCE_CONFIDENCE_LEVELS:
+            raise ValueError(f"invalid evidence confidence: {confidence!r}")
+        out["confidence"] = confidence
+    paths = evidence.get("evidence_paths")
+    if paths is not None:
+        if not isinstance(paths, list) or len(paths) > MAX_EVIDENCE_PATHS:
+            raise ValueError(f"evidence_paths must be a list of <= {MAX_EVIDENCE_PATHS} paths")
+        cleaned_paths = []
+        for path in paths:
+            path = str(path).strip()
+            if not path or len(path) > MAX_EVIDENCE_PATH_CHARS:
+                raise ValueError(
+                    f"each evidence path must be non-empty and <= {MAX_EVIDENCE_PATH_CHARS} characters"
+                )
+            cleaned_paths.append(path)
+        if cleaned_paths:
+            out["evidence_paths"] = cleaned_paths
+    boundaries = evidence.get("boundaries")
+    if boundaries is not None:
+        boundaries = str(boundaries).strip()
+        if len(boundaries) > MAX_EVIDENCE_BOUNDARIES_CHARS:
+            raise ValueError(
+                f"evidence boundaries exceed {MAX_EVIDENCE_BOUNDARIES_CHARS} characters"
+            )
+        if boundaries:
+            out["boundaries"] = boundaries
+    hints = evidence.get("retrieval_hints")
+    if hints is not None:
+        if not isinstance(hints, list) or len(hints) > MAX_RETRIEVAL_HINTS:
+            raise ValueError(f"retrieval_hints must be a list of <= {MAX_RETRIEVAL_HINTS} hints")
+        cleaned_hints = []
+        for hint in hints:
+            hint = str(hint).strip()
+            if not hint or len(hint) > MAX_RETRIEVAL_HINT_CHARS:
+                raise ValueError(
+                    f"each retrieval hint must be non-empty and <= {MAX_RETRIEVAL_HINT_CHARS} characters"
+                )
+            cleaned_hints.append(hint)
+        if cleaned_hints:
+            out["retrieval_hints"] = cleaned_hints
+    return out or None
 
 
 def _validated_memory_fields(
@@ -62,6 +125,7 @@ async def _append_conv_memory(
     origin: str,
     source_ref: str | None,
     supersedes_id: str | None = None,
+    evidence: dict | None = None,
 ) -> str:
     author, kind, content, origin, source_ref = _validated_memory_fields(
         author_agent_id=author_agent_id,
@@ -70,6 +134,7 @@ async def _append_conv_memory(
         origin=origin,
         source_ref=source_ref,
     )
+    evidence = _normalized_evidence(evidence)
     if await session.get(ConversationRow, conv_id) is None:
         raise ValueError("memory conversation does not exist")
     from polynoia.storage.repo.harness_sessions import invalidate_harness_sessions
@@ -91,6 +156,7 @@ async def _append_conv_memory(
             origin=origin,
             source_ref=source_ref,
             supersedes_id=supersedes_id,
+            evidence=evidence,
         )
     )
     await session.flush()
@@ -106,6 +172,7 @@ async def add_conv_memory(
     content: str,
     origin: str | None = None,
     source_ref: str | None = None,
+    evidence: dict | None = None,
 ) -> str:
     """Append one shared-memory entry for a conversation (ADR-014).
 
@@ -119,6 +186,7 @@ async def add_conv_memory(
         content=content,
         origin=origin or ("user" if str(author_agent_id).strip() == "you" else "agent"),
         source_ref=source_ref,
+        evidence=evidence,
     )
 
 
@@ -145,6 +213,7 @@ async def supersede_conv_memory(
     content: str,
     origin: str | None = None,
     source_ref: str | None = None,
+    evidence: dict | None = None,
 ) -> str | None:
     """Atomically replace one active row with an immutable successor.
 
@@ -191,6 +260,7 @@ async def supersede_conv_memory(
         origin=resolved_origin,
         source_ref=source_ref,
         supersedes_id=memory_id,
+        evidence=evidence,
     )
 
 
@@ -479,13 +549,18 @@ async def list_conv_memory(
 
 
 async def list_context_memory(
-    session: AsyncSession, conv_id: str, *, limit: int = 50
+    session: AsyncSession, conv_id: str, *, limit: int = 50, stage: str | None = None
 ) -> list[ConvMemoryRow]:
     """Select active context rows by product priority, not table age alone.
 
     Active contracts consume the row budget first (oldest first so foundational
-    obligations survive later artifacts). Recent decisions/other system facts
-    fill the next slots; recent artifacts use only the remaining slots.
+    obligations survive later artifacts). Recent decisions fill the next slots,
+    then research findings/episodes (evidence-backed reusable knowledge), and
+    recent artifacts use only the remaining slots.
+
+    ``stage`` (the conversation's research-stage hint) reorders the two
+    knowledge tiers: writing/delivery surface the artifact evidence index
+    BEFORE findings; every other stage — and None — keeps findings first.
     """
     limit = max(0, int(limit))
     if limit == 0:
@@ -515,18 +590,26 @@ async def list_context_memory(
         )
         selected.extend(reversed(decisions.scalars().all()))
         remaining = max(0, limit - len(selected))
-    if remaining:
-        artifacts = await session.execute(
+    knowledge_tiers: list[tuple[str, ...]] = (
+        [("artifact",), ("finding", "episode")]
+        if stage in ("writing", "delivery")
+        else [("finding", "episode"), ("artifact",)]
+    )
+    for kinds in knowledge_tiers:
+        if not remaining:
+            break
+        tier_rows = await session.execute(
             select(ConvMemoryRow)
             .where(
                 ConvMemoryRow.conv_id == conv_id,
                 ConvMemoryRow.status == "active",
-                ConvMemoryRow.kind == "artifact",
+                ConvMemoryRow.kind.in_(kinds),
             )
             .order_by(ConvMemoryRow.created_at.desc(), ConvMemoryRow.id.desc())
             .limit(remaining)
         )
-        selected.extend(reversed(artifacts.scalars().all()))
+        selected.extend(reversed(tier_rows.scalars().all()))
+        remaining = max(0, limit - len(selected))
     return selected
 
 

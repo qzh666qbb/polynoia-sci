@@ -12,6 +12,7 @@ LayerKind = Literal[
     "project_brief",  # L4
     "pinned",  # user-pinned long-term messages
     "shared_memory",  # L5 — conv-scoped shared contract/decisions (ADR-014)
+    "resume_spine",  # L5b — compact state anchor on session rebuild
     "activity",  # L6 (one entry per ledger event)
     "history",  # L7
     "user_turn",  # L9

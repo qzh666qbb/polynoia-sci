@@ -52,6 +52,11 @@ _SCHEMA_PATCHES: list[tuple[str, str, str]] = [
     ),
     (
         "conversations",
+        "stage",
+        "ALTER TABLE conversations ADD COLUMN stage VARCHAR(16)",
+    ),
+    (
+        "conversations",
         "merge_mode",
         "ALTER TABLE conversations ADD COLUMN merge_mode VARCHAR(16) NOT NULL DEFAULT 'auto'",
     ),
@@ -136,6 +141,11 @@ _SCHEMA_PATCHES: list[tuple[str, str, str]] = [
         "conv_memory",
         "status_changed_at",
         "ALTER TABLE conv_memory ADD COLUMN status_changed_at DATETIME",
+    ),
+    (
+        "conv_memory",
+        "evidence",
+        "ALTER TABLE conv_memory ADD COLUMN evidence JSON",
     ),
     (
         "runtime_runs",

@@ -24,14 +24,46 @@ run_id | parent_run | 意图(验证哪条假设/改了什么) | 代码commit | �
 状态 ∈ ok / failed / killed / superseded
 ```
 
-`runs/R-xxx.md` 每 run 一份：意图 / 配置 / 日志摘录 / 小结。关键 run 用 `remember(kind=artifact)` 指向 run 文件（kind 枚举只有 decision/artifact/contract）。**每个 run 对应一个 worktree commit，message 必须含 run_id**——`git log` 可回放任意 run 的代码。轨迹 = 一个分支上的 run 序列；多轨迹各自独立分支，扩展/合并/放弃由人决定。
+`runs/R-xxx.md` 每 run 一份：意图 / 配置 / 日志摘录 / 小结。关键 run 用 `remember(kind=artifact)` 指向 run 文件。可复用的结论用 `remember(kind=finding)`（附 confidence + evidence_paths + 适用边界），踩坑教训用 `remember(kind=episode)`；kind 枚举：decision/artifact/contract/finding/episode。**每个 run 对应一个 worktree commit，message 必须含 run_id**——`git log` 可回放任意 run 的代码。轨迹 = 一个分支上的 run 序列；多轨迹各自独立分支，扩展/合并/放弃由人决定。
+
+## 指标契约与基线门禁（metric contract）
+
+基线生命周期：**draft（复现中）→ confirmed（复现达标、人确认）/ waived（人决定不复现直接推进）**。`baselines/` 目录即基线注册表，一个基线一份契约文件 `baselines/<baseline_id>/metric_contract.json`：
+
+```json
+{
+  "baseline_id": "bert-base-glue",
+  "baseline": { "status": "confirmed", "decision_ref": "G7:dec-01" },
+  "primary_metric": "accuracy",
+  "metrics": {
+    "accuracy": {
+      "description": "GLUE dev set 准确率",
+      "origin_path": "baselines/bert-base-glue/eval_results.json",
+      "source_ref": "R-001"
+    },
+    "f1": {
+      "description": "宏平均 F1",
+      "derivation": "由 eval_results.json 的 per-class P/R 计算",
+      "source_ref": "R-001"
+    }
+  }
+}
+```
+
+- **门禁：基线未 confirmed/waived，不许进迭代循环 [1]**。`baseline.status` 只能是 `confirmed` 或 `waived`，且必须带 `decision_ref`（指向人的确认/豁免决策，`remember(kind=decision)` 留痕）。draft 状态的契约过不了 `check_metrics`——这是机器强制，不是口头约定。
+- 复现达标 → 人确认 → 写 confirmed 契约；复现不出 → G7 裁决：修环境后确认，或人明确豁免（waived，写明理由，如"原文配置缺失，以自测基线为准"）。**agent 不得自行 waive**。
+- 每个指标必须有 `description` + `origin_path`（原始产出文件）或 `derivation`（推导方式）+ `source_ref`（来源 run）；`primary_metric` 必须在 metrics 里。
+- **主实验及后续每个 run 必须报告契约里的全部指标**，不许只报好看的那个；额外指标可以报，缺失不行。
+- `report` 前先跑 `check_metrics(contract_path=..., metrics={...} 或 metrics_path=...)` 校验：返回 `missing_metric_ids` / `non_numeric_metric_ids` 就先修**提交结果**（补测/换算），再 report。
+- **修提交，不修契约**：校验不过时不许改契约文件迁就结果。契约变更（换指标/改口径/改基线状态）= 人的决策，走 G7/G8/G11 + `remember(kind=decision)` 后重写契约并说明理由。
 
 ## 循环结构（每一轮都由人驱动）
 
 ```
 [0] 基线复现
-     └─ 复现不出 → G7 基线异常裁决
-[1] 迭代循环（受方案预算约束）
+     ├─ 复现达标 + 人确认 → confirmed 契约（门禁通过）
+     └─ 复现不出 → G7 基线异常裁决（修环境后确认 / 人豁免 waived）
+[1] 迭代循环（基线 confirmed/waived 后才进入；受方案预算约束）
      ├─ 复盘上一轮 run，备 2–3 个下一步选项（draft/debug/improve），各附证据与代价
      ├─ G8 迭代方向选择（人：选一个 / 注入自己的想法 / 暂停）
      ├─ 执行 run → report(run_id+commit+指标+日志) → 登记台账
@@ -73,9 +105,22 @@ run_id | parent_run | 意图(验证哪条假设/改了什么) | 代码commit | �
 
 ## 验收与 commit 规范
 
-- `report` 必含 **run_id + commit + 指标 + 日志路径**；没 report = 未验证。
+- `report` 必含 **run_id + commit + 指标 + 日志路径**；没 report = 未验证。有指标契约的 run，report 前必须 `check_metrics` 通过。
 - 审稿人验收走**同 commit 同配置重跑比对**，指标一致才通过；LLM 抽查只作补充。
 - 下游引用任何数字必须带 run_id；无 run_id 的数字视为未验证。
+
+## 阶段交接与持久产物
+
+**持久产物**：`runs/ledger.csv` + `runs/R-xxx.md`、`baselines/<baseline_id>/metric_contract.json`、每 run 的 worktree commit（message 含 run_id）、decision/finding/episode 记忆卡。上游 = experiment-design 的冻结 plan。
+
+**下游交接（G11 由人裁决，只建议不自动跳）**：
+- 证据够 → **experiment-data**（交接物 = ledger 路径 + 关键 run_id 清单 + 指标契约路径 + 主张-证据现状）；
+- 继续迭代 → 回 [1]，人选方向；换方向 → 回 **experiment-design** 走方案变更；
+- 停止 → 归档台账，`remember(kind=episode)` 记下止损教训。
+
+分析/写作永不自动启动；跨会话重入读 ledger + `recall`，按 run_id 可回放任意 run。
+
+**阶段标记**：本技能进行中 `set_stage('experiment')`；G11 人裁决去分析后设 `analysis`，换方向回设计设 `design`。实验阶段记忆注入优先发现/经验卡。
 
 ## 红线
 

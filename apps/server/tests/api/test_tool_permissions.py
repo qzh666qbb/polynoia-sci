@@ -369,6 +369,16 @@ async def test_missing_user_resources_and_approval_ids_return_404(approval_api):
                  "pending", "pending", id="bash"),
     pytest.param("bash", {"command": "pwd"}, "shell_command", "pending", "approved", id="pwd"),
     pytest.param("read", {"path": "src/example.txt"}, "read_only", "approved", "approved", id="read"),
+    pytest.param(
+        "check_metrics",
+        {"contract_path": "baselines/b1/metric_contract.json", "metrics": {"accuracy": 0.9}},
+        "read_only", "approved", "approved", id="check_metrics",
+    ),
+    pytest.param(
+        "search_benchmarks",
+        {"query": "text classification", "max_hours": 2},
+        "read_only", "approved", "approved", id="search_benchmarks",
+    ),
 ])
 async def test_three_mode_matrix_through_prepare_wait_consume(
     approval_api, mode, tool, args, reason, manual, auto,
@@ -406,6 +416,17 @@ async def test_three_mode_matrix_through_prepare_wait_consume(
 
 @pytest.mark.parametrize("tool,args,reason", [
     ("read", {"path": ".env.local"}, "sensitive_path"),
+    ("check_metrics", {"contract_path": ".env.local", "metrics": {"accuracy": 0.9}}, "sensitive_path"),
+    (
+        "check_metrics",
+        {"contract_path": "contract.json", "metrics_path": "secrets/id_rsa"},
+        "sensitive_path",
+    ),
+    (
+        "search_benchmarks",
+        {"id": "tabular.iris", "verify_path": ".env.local"},
+        "sensitive_path",
+    ),
     ("write", {"path": "AGENTS.md", "content": "instructions"}, "sensitive_path"),
     ("unrecognized_tool", {}, "unknown_tool"),
 ])

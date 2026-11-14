@@ -47,6 +47,7 @@ def _conv_from_row(r: ConversationRow) -> Conversation:
         draft_attachments=r.draft_attachments or [],
         merge_mode=r.merge_mode,  # type: ignore[arg-type]
         approval_mode=r.approval_mode,  # type: ignore[arg-type]
+        stage=r.stage,  # type: ignore[arg-type]
     )
 
 
@@ -223,6 +224,7 @@ async def create_conversation(session: AsyncSession, c: Conversation) -> Convers
             last_message_at=c.last_message_at,
             merge_mode=c.merge_mode,
             approval_mode=c.approval_mode,
+            stage=c.stage,
         )
     )
     await session.flush()
@@ -309,6 +311,23 @@ async def set_merge_mode(session: AsyncSession, conv_id: str, mode: str) -> bool
     if row is None:
         return False
     row.merge_mode = mode
+    await session.flush()
+    return True
+
+
+CONVERSATION_STAGES = frozenset(
+    {"literature", "design", "experiment", "analysis", "writing", "delivery"}
+)
+
+
+async def set_stage(session: AsyncSession, conv_id: str, stage: str | None) -> bool:
+    """Set the research-stage hint (None clears it). Biases memory injection."""
+    if stage is not None and stage not in CONVERSATION_STAGES:
+        raise ValueError(f"invalid stage {stage!r}")
+    row = await session.get(ConversationRow, conv_id)
+    if row is None:
+        return False
+    row.stage = stage
     await session.flush()
     return True
 
