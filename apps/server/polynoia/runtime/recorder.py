@@ -328,6 +328,41 @@ async def observe_vote_tallied(
 
 
 @_isolated
+async def observe_science_output(*, conv_id: str, output: dict[str, Any]) -> None:
+    """Bypass-record a normalized science-output presentation fact (ErgalicsStudio P0-3).
+
+    A presentation / audit signal only - it never gates or blocks the run.
+    Idempotent per (conv, output hash) so re-recording the same result does not
+    duplicate the ledger fact. The live GET endpoint always recomputes fresh from
+    the ledger; this only archives the normalized strip (with its provenance
+    caliber) for audit / offline benchmark.
+    """
+    from polynoia.runtime.coordinator import EventStore
+    from polynoia.runtime.events import EventEnvelope
+    from polynoia.storage.db import SessionLocal
+
+    payload = dict(output)
+    payload["conv_id"] = conv_id
+    output_hash = output.get("hash") or ""
+    async with SessionLocal() as session:
+        await EventStore().append(
+            session,
+            EventEnvelope(
+                event_type="runtime.science_output_observed",
+                aggregate_type="conversation",
+                aggregate_id=conv_id,
+                aggregate_seq=0,
+                actor_principal_id=DEFAULT_LOCAL_HUMAN_PRINCIPAL_ID,
+                correlation_id=conv_id,
+                idempotency_key=f"science_output:{conv_id}:{output_hash}",
+                payload=payload,
+            ),
+            conv_id=conv_id,
+        )
+        await session.commit()
+
+
+@_isolated
 async def observe_ask_answered(
     *, conv_id: str, ask_id: str, answer: str, principal_id: str | None = None
 ) -> None:

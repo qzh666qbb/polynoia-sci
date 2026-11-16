@@ -892,6 +892,28 @@ def _seed_registry() -> None:
             ordering_key="conv_id",
             allowed_consumers=("RuntimeCoordinator", "UI", "Benchmark"),
         ),
+        # ErgalicsStudio P0-3: unified science-output presentation fact. A
+        # normalized per-source numeric conclusion that REUSES existing metric ids
+        # (never a new contract); severity/hint carry the provenance caliber so an
+        # uncalibrated proxy is never archived as a judged score. Presentation /
+        # audit only - never gates a run. Idempotent by the output's canonical hash.
+        EventSpec(
+            event_type="runtime.science_output_observed",
+            owner=Owner.RUNTIME,
+            schema_version=1,
+            payload_schema={
+                "conv_id": "str",
+                "source_kind": "str",
+                "source_id": "str",
+                "label": "str",
+                "lang": "str",
+                "metrics": "list",
+                "hash": "str",
+            },
+            sensitivity=Sensitivity.INTERNAL,
+            ordering_key="conv_id",
+            allowed_consumers=("RuntimeCoordinator", "UI", "Benchmark"),
+        ),
         # ── U6 Jarvis Checkpoint (§15.4, §16, §17.2, §30 U6) ──
         EventSpec(
             event_type="guidance.requested",

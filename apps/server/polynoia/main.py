@@ -21,6 +21,7 @@ from polynoia.api.research_workspace import router as research_workspace_router
 from polynoia.api.role_presets import router as role_presets_router
 from polynoia.api.routes import router
 from polynoia.api.runtime_routes import router as runtime_router
+from polynoia.api.science_output_routes import router as science_output_router
 from polynoia.api.templates_routes import router as templates_router
 from polynoia.api.terminal import router as terminal_router
 from polynoia.api.tool_permissions import router as tool_permissions_router
@@ -267,6 +268,7 @@ def create_app() -> FastAPI:
     app.include_router(literature_router)
     app.include_router(lineage_router)
     app.include_router(repro_router)
+    app.include_router(science_output_router)
     app.include_router(research_router)
     app.include_router(research_workspace_router)
     app.include_router(templates_router)

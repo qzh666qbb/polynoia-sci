@@ -71,6 +71,13 @@ async def record_lineage_run(conv_id: str, body: dict, request: Request):
             record=record,
         )
         await session.commit()
+    # P0-3: archive the normalized science-output strip via the bypass recorder
+    # (swallows any failure, never gates the recording). The web read endpoint
+    # recomputes fresh; this only persists the presentation fact for audit.
+    from polynoia.research.science_output import from_run
+    from polynoia.runtime import recorder
+
+    await recorder.observe_science_output(conv_id=conv_id, output=from_run(record))
     return {"kind": "lineage_recorded", **out}
 
 
