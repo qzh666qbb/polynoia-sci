@@ -49,6 +49,9 @@ LITERATURE = {"search_literature", "verify_citations", "search_papers"}
 METRICS = {"check_metrics", "check_data_quality"}
 # Read-only benchmark-task catalog — selection advice for everyone.
 BENCH = {"search_benchmarks"}
+# WRITE the structured experiment ledger (record_run) — a benign platform-internal
+# write (like remember/report), so it rides every builder tier incl. workers.
+LINEAGE = {"record_run"}
 # submit_ballot casts a review-panel verdict → a worker hand-off like report.
 WORKER = {"report", "request_project_access", "submit_ballot"}
 # compute budget (spec 19.2): freezing the ceiling is orchestrator-only; reading
@@ -116,7 +119,7 @@ def test_group_member_exact_set():
     conflict arbitration. A drift in either direction (gaining present/resolve,
     or losing report) is caught."""
     expected = (
-        RETRIEVE | RECALL | LITERATURE | METRICS | BENCH | {"remember"} | {"ask_user"}
+        RETRIEVE | RECALL | LITERATURE | METRICS | BENCH | LINEAGE | {"remember"} | {"ask_user"}
         | MUTATE | SHELL | WORKER | BUDGET_READ | TEMPLATES_READ
     )
     assert _names("group_member") == expected
@@ -275,7 +278,7 @@ def test_generalist_exact_set():
     """Pin the EXACT generalist (solo/DM builder) toolset: full mutate + shell +
     worker hand-off + present + resolve, but NO orchestration."""
     expected = (
-        RETRIEVE | RECALL | LITERATURE | METRICS | BENCH | {"remember"} | {"ask_user"}
+        RETRIEVE | RECALL | LITERATURE | METRICS | BENCH | LINEAGE | {"remember"} | {"ask_user"}
         | MUTATE | SHELL | WORKER | RESOLVE | DELIVER | BUDGET_READ
         | TEMPLATES_READ | TEMPLATES_WRITE | STAGE
     )
@@ -291,6 +294,20 @@ def test_check_data_quality_is_read_only_all_tiers():
     holders = {role for role in ROLE_TOOLS if "check_data_quality" in ROLE_TOOLS[role]}
     assert holders == {"orchestrator", "generalist", "group_member"}
     assert "check_data_quality" not in DANGEROUS
+
+
+def test_record_run_rides_all_tiers_but_is_not_dangerous():
+    """record_run (ErgalicsStudio P0-1) writes the structured experiment ledger.
+    Everyone who can run an experiment must be able to record it, so it rides all
+    three tiers. It IS a mutating barrier (is_concurrent_safe=False), but a benign
+    platform-internal write (collaboration bucket, like remember/report) — NOT a
+    privilege escalation, so it must stay out of DANGEROUS (write/edit/shell/
+    orchestrate/resolve). Pin both so a refactor can't quietly restrict recording
+    to coordinators nor misclassify it as a repo-mutation escalation."""
+    holders = {role for role in ROLE_TOOLS if "record_run" in ROLE_TOOLS[role]}
+    assert holders == {"orchestrator", "generalist", "group_member"}
+    assert "record_run" not in DANGEROUS
+    assert TOOL_REGISTRY["record_run"].is_concurrent_safe is False
 
 
 # ── (7) Cross-tier containment: only the orchestrator orchestrates ───────────

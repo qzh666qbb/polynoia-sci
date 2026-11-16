@@ -677,7 +677,7 @@ def test_is_concurrent_safe_surfaces_as_readonly_hint() -> None:
         assert hint == tool.is_concurrent_safe, f"{name}: spec hint != flag"
         assert hint is (name in SAFE), f"{name}: is_concurrent_safe={hint}, expected {name in SAFE}"
     # The mutating tools must NOT be marked safe (they'd run concurrently + clobber).
-    for unsafe in ("write", "edit", "bash", "dispatch", "ask_user", "remember"):
+    for unsafe in ("write", "edit", "bash", "dispatch", "ask_user", "remember", "record_run"):
         assert TOOL_REGISTRY[unsafe].is_concurrent_safe is False
 
 

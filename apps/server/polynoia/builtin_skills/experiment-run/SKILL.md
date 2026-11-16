@@ -11,18 +11,24 @@ description: 实验执行与迭代核心循环：基线复现、draft/debug/impr
 
 - **入口自由**：批准的方案可启动；人的临时想法也可启动（先补轻量 plan，指标仍须冻结）。
 - **出口由人**：证据够了（→分析）/ 换方向 / 停止（归档台账），全由人判定。**没有"跑完自动分析/自动写论文"的通路。**
-- **可重入**：跨会话继续时读 `runs/ledger.csv` + `recall` 恢复状态，不依赖上下文记忆。
+- **可重入**：跨会话继续时读 `runs/R-xxx.md` + `recall` 恢复状态（结构化台账由 `record_run` 落账，经血缘视图可查/可溯源），不依赖上下文记忆。
 
 ## run：台账最小单位
 
-每次运行必须登记一条 run：
+每次运行必须调 **`record_run`** 登记一条 run——这是**结构化实验台账**（`scientific_runs`/`run_artifacts`），是 file→run→file 血缘图、影响分析、repro.lock 的**唯一事实来源**，取代旧的 `runs/ledger.csv` 约定。`record_run` 字段（旧 CSV 列 → 新字段）：
 
 ```
-runs/ledger.csv 列:
-run_id | parent_run | 意图(验证哪条假设/改了什么) | 代码commit | 配置+seed
-       | 数据版本 | 指标结果 | 产物路径(日志/模型/图表) | 状态 | 备注
-状态 ∈ ok / failed / killed / superseded
+run_id（必填，项目内唯一，如 R-001） | source（必填：experiment/analysis/figure/etl/import/manual）
+label（必填＝意图：验证哪条假设/改了什么） | status ∈ ok / failed / killed / superseded
+inputs（数据版本＝输入文件 ref 列表） | outputs（产物路径＝日志/模型/图表 ref 列表）
+params（配置） | seed | metrics（指标结果，契约全指标） | parent_run | code_commit（代码commit） | note（备注）
+每个文件 ref = {file_id, path, sha256?}；sha256 可选——不传则台账诚实标 unknown，绝不编造哈希。
 ```
+
+- **失败也留档**：`status=failed` + `error` 同样 `record_run`，阴性/被杀/被取代的 run 不许选择性丢弃。
+- **同 run_id 重记 = 原地 upsert**（跨会话重入、状态翻转 ok→failed），并整体替换 inputs/outputs，不留陈旧边。
+- **记录永不 gate 实验**：`record_run` 只是把已发生的运行结果落账；它失败返回诚实错误，不阻断、不改写实验本身。
+- 血缘**只覆盖已记录运行**：未调 `record_run` 的历史 CSV 不回填（产品面诚实标注）。
 
 `runs/R-xxx.md` 每 run 一份：意图 / 配置 / 日志摘录 / 小结。关键 run 用 `remember(kind=artifact)` 指向 run 文件。可复用的结论用 `remember(kind=finding)`（附 confidence + evidence_paths + 适用边界），踩坑教训用 `remember(kind=episode)`；kind 枚举：decision/artifact/contract/finding/episode。**每个 run 对应一个 worktree commit，message 必须含 run_id**——`git log` 可回放任意 run 的代码。轨迹 = 一个分支上的 run 序列；多轨迹各自独立分支，扩展/合并/放弃由人决定。
 
@@ -66,7 +72,7 @@ run_id | parent_run | 意图(验证哪条假设/改了什么) | 代码commit | �
 [1] 迭代循环（基线 confirmed/waived 后才进入；受方案预算约束）
      ├─ 复盘上一轮 run，备 2–3 个下一步选项（draft/debug/improve），各附证据与代价
      ├─ G8 迭代方向选择（人：选一个 / 注入自己的想法 / 暂停）
-     ├─ 执行 run → report(run_id+commit+指标+日志) → 登记台账
+     ├─ 执行 run → report(run_id+commit+指标+日志) → record_run 落账
      ├─ 意外结果 → G9 意外现象处置
      └─ 连续调试失败 ≥3 次 → G10 调试止损
 [2] 消融（按冻结矩阵派发；不同工程师 contact = 真并行泳道）
@@ -111,14 +117,14 @@ run_id | parent_run | 意图(验证哪条假设/改了什么) | 代码commit | �
 
 ## 阶段交接与持久产物
 
-**持久产物**：`runs/ledger.csv` + `runs/R-xxx.md`、`baselines/<baseline_id>/metric_contract.json`、每 run 的 worktree commit（message 含 run_id）、decision/finding/episode 记忆卡。上游 = experiment-design 的冻结 plan。
+**持久产物**：结构化实验台账（`record_run` 落的 `scientific_runs`/`run_artifacts`，血缘/repro.lock 的事实来源）+ `runs/R-xxx.md`、`baselines/<baseline_id>/metric_contract.json`、每 run 的 worktree commit（message 含 run_id）、decision/finding/episode 记忆卡。上游 = experiment-design 的冻结 plan。
 
 **下游交接（G11 由人裁决，只建议不自动跳）**：
-- 证据够 → **experiment-data**（交接物 = ledger 路径 + 关键 run_id 清单 + 指标契约路径 + 主张-证据现状）；
+- 证据够 → **experiment-data**（交接物 = 已落账台账（record_run）+ 关键 run_id 清单 + 指标契约路径 + 主张-证据现状）；
 - 继续迭代 → 回 [1]，人选方向；换方向 → 回 **experiment-design** 走方案变更；
 - 停止 → 归档台账，`remember(kind=episode)` 记下止损教训。
 
-分析/写作永不自动启动；跨会话重入读 ledger + `recall`，按 run_id 可回放任意 run。
+分析/写作永不自动启动；跨会话重入读 `runs/R-xxx.md` + `recall`（结构化台账经血缘视图按 run_id 溯源），按 run_id 可回放任意 run。
 
 **阶段标记**：本技能进行中 `set_stage('experiment')`；G11 人裁决去分析后设 `analysis`，换方向回设计设 `design`。实验阶段记忆注入优先发现/经验卡。
 

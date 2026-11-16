@@ -25,7 +25,7 @@ APPROVAL_TTL_SECONDS = 600
 _COLLABORATION = {
     "dispatch", "discuss", "continue_discussion", "remember", "recall",
     "report", "ask_user", "request_project_access", "present", "search_literature",
-    "set_stage", "vote", "submit_ballot",
+    "set_stage", "vote", "submit_ballot", "record_run",
 }
 _READ_TOOLS = {"read", "grep", "glob", "wait", "check_metrics", "check_data_quality", "search_benchmarks"}
 _SENSITIVE_NAMES = {

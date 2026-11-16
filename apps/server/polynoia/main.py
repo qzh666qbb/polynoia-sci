@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from polynoia.api.benchmark_routes import router as benchmark_router
 from polynoia.api.contacts_routes import router as contacts_router
 from polynoia.api.conversations_routes import router as conversations_router
+from polynoia.api.lineage_routes import router as lineage_router
 from polynoia.api.literature_routes import router as literature_router
 from polynoia.api.mediation_routes import router as mediation_router
 from polynoia.api.onboarding import router as onboarding_router
@@ -263,6 +264,7 @@ def create_app() -> FastAPI:
     app.include_router(benchmark_router)
     app.include_router(role_presets_router)
     app.include_router(literature_router)
+    app.include_router(lineage_router)
     app.include_router(research_router)
     app.include_router(research_workspace_router)
     app.include_router(templates_router)

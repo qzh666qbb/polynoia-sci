@@ -1640,3 +1640,80 @@ class DeletionActionRow(Base):
             unique=True,
         ),
     )
+
+
+# ── Scientific-data lineage (ErgalicsStudio P0-1) ─────────────────────────────
+
+
+class ScientificRunRow(Base):
+    """One recorded scientific run — the experiment ledger as a queryable row.
+
+    Everything (the file→run→file lineage DAG, repro.lock, A/B compare) derives
+    from this ONE ledger, replacing the experiment-run skill's ``runs/ledger.csv``
+    convention. A failed run is recorded too (``status`` + ``error``) — failures
+    are part of the audit trail, never silently dropped.
+
+    ``scope_id`` is the ledger key: the project ``workspace_id`` when the run was
+    recorded inside a workspace, else the recording ``conv_id`` (a workspace-less
+    solo conv is its own ledger). ``(scope_id, run_id)`` is unique so cross-session
+    reentry upserts the same run. ``input_hash``/``output_hash`` are SHA-256 over
+    the canonical file-ref SET (identity), NOT verified content when a ref's
+    sha256 is ``"unknown"``. Lineage covers ONLY recorded runs; historical skill
+    CSV ledgers are not backfilled.
+    """
+
+    __tablename__ = "scientific_runs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    scope_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    workspace_id: Mapped[str | None] = mapped_column(String(26), nullable=True, index=True)
+    conv_id: Mapped[str | None] = mapped_column(String(26), nullable=True, index=True)
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    # experiment | analysis | figure | etl | import | manual
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    label: Mapped[str] = mapped_column(String(256), nullable=False)
+    # ok | failed | killed | superseded
+    status: Mapped[str] = mapped_column(String(16), default="ok", nullable=False)
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    seed: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parent_run: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    code_commit: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    input_hash: Mapped[str] = mapped_column(String(80), nullable=False)
+    output_hash: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, nullable=False, index=True
+    )
+
+    __table_args__ = (
+        Index("ux_scientific_runs_scope_run", "scope_id", "run_id", unique=True),
+    )
+
+
+class RunArtifactRow(Base):
+    """One input/output file ref of a scientific run (the lineage DAG's edges).
+
+    ``role="input"`` → file→run edge; ``role="output"`` → run→file edge. ``sha256``
+    is ``"unknown"`` when content was not hashed (honest — the run's set hash then
+    fingerprints file identity, not verified content). Artifacts are replaced
+    wholesale when a run is re-recorded. FK-off SQLite semantics mean the repo
+    deletes a run's artifacts explicitly rather than relying on CASCADE.
+    """
+
+    __tablename__ = "run_artifacts"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    run_row_id: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey("scientific_runs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # input | output
+    role: Mapped[str] = mapped_column(String(8), nullable=False)
+    file_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(80), default="unknown", nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

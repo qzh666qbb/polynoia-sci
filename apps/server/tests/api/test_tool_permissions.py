@@ -384,6 +384,11 @@ async def test_missing_user_resources_and_approval_ids_return_404(approval_api):
         {"query": "text classification", "max_hours": 2},
         "read_only", "approved", "approved", id="search_benchmarks",
     ),
+    pytest.param(
+        "record_run",
+        {"run_id": "R-1", "source": "experiment", "label": "train", "metrics": {"acc": 0.9}},
+        "collaboration", "approved", "approved", id="record_run",
+    ),
 ])
 async def test_three_mode_matrix_through_prepare_wait_consume(
     approval_api, mode, tool, args, reason, manual, auto,

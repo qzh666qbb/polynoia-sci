@@ -2262,6 +2262,101 @@ class _CheckDataQualityTool(_ToolBase):
         }
 
 
+class _RecordRunTool(_ToolBase):
+    name = "record_run"
+    # Mutating ledger write — a concurrency barrier (like report/remember), NOT
+    # read-only. Recording never gates the experiment: it logs an outcome that
+    # already happened, and a failure returns an honest error, never a crash.
+    description = (
+        "Record ONE scientific run into the project's structured experiment ledger "
+        "— the file→run→file lineage source of truth — INSTEAD OF writing "
+        "runs/ledger.csv. Call after EVERY run, including failed/killed ones "
+        "(failures stay in the audit trail; never selectively drop a run). Required: "
+        "run_id, source (experiment|analysis|figure|etl|import|manual), label (the "
+        "intent / what changed). Map the old CSV columns: 数据版本→inputs (file refs), "
+        "产物路径→outputs, 配置→params, seed→seed, 指标结果→metrics, parent_run, "
+        "代码commit→code_commit, 状态→status (ok|failed|killed|superseded), 备注→note. "
+        "Each file ref is {file_id, path, sha256?}; sha256 is OPTIONAL — omit it and "
+        "the ledger honestly marks it 'unknown' (NEVER fabricate a hash). Re-recording "
+        "the same run_id upserts in place (cross-session reentry). The lineage DAG, "
+        "impact analysis and repro.lock all derive from this one ledger."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "run_id": {"type": "string", "description": "Unique run id within the project (e.g. R-001)."},
+            "source": {
+                "type": "string",
+                "enum": ["experiment", "analysis", "figure", "etl", "import", "manual"],
+                "description": "What kind of run produced this record.",
+            },
+            "label": {"type": "string", "description": "Intent: which hypothesis / what changed."},
+            "status": {
+                "type": "string",
+                "enum": ["ok", "failed", "killed", "superseded"],
+                "description": "Outcome. A failed run is recorded too (with error).",
+            },
+            "inputs": {
+                "type": "array",
+                "description": "Input file refs (data version). Each {file_id, path, sha256?}.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "file_id": {"type": "string"},
+                        "path": {"type": "string"},
+                        "sha256": {"type": "string"},
+                    },
+                    "required": ["file_id", "path"],
+                },
+            },
+            "outputs": {
+                "type": "array",
+                "description": "Output artifact refs (logs/models/figures). Each {file_id, path, sha256?}.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "file_id": {"type": "string"},
+                        "path": {"type": "string"},
+                        "sha256": {"type": "string"},
+                    },
+                    "required": ["file_id", "path"],
+                },
+            },
+            "params": {"type": "object", "description": "Frozen configuration (hyperparameters etc.)."},
+            "metrics": {"type": "object", "description": "Flat {metric_id: number} results — report ALL contract metrics."},
+            "seed": {"type": "string", "description": "Random seed (as text)."},
+            "error": {"type": "string", "description": "Failure reason when status != ok."},
+            "parent_run": {"type": "string", "description": "run_id this run iterates on."},
+            "code_commit": {"type": "string", "description": "Worktree commit SHA whose message contains run_id."},
+            "note": {"type": "string", "description": "Free-text caveat / summary."},
+        },
+        "required": ["run_id", "source", "label"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research.lineage import run_record_from_dict
+
+        record = run_record_from_dict(args)
+        if record is None:
+            return {
+                "kind": "error",
+                "error": (
+                    "invalid run record: run_id/source/label are required, source must be "
+                    "one of experiment|analysis|figure|etl|import|manual, status one of "
+                    "ok|failed|killed|superseded"
+                ),
+            }
+        ctx.append_audit(
+            "lineage.record",
+            {"run_id": record.run_id, "source": record.source, "status": record.status},
+        )
+        return await _callback_server(
+            f"/api/internal/conversations/{ctx.conv_id}/lineage/runs",
+            json=record.as_dict(),
+            label="record-run",
+        )
+
+
 class _SearchBenchmarksTool(_ToolBase):
     name = "search_benchmarks"
     is_concurrent_safe = True  # read-only catalog scan + device-fit advice
@@ -3555,6 +3650,7 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _RecallTool,
         _CheckMetricsTool,
         _CheckDataQualityTool,
+        _RecordRunTool,
         _SearchBenchmarksTool,
         _SearchLiteratureTool,
         _VerifyCitationsTool,
@@ -3592,6 +3688,11 @@ _LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ
 # able to check its submission against the frozen baseline contract (check_metrics)
 # and its raw data against declarative quality expectations (check_data_quality).
 _METRICS = {"check_metrics", "check_data_quality"}
+# WRITE the structured experiment ledger (record_run) — everyone who can run an
+# experiment must be able to record it (the lineage source of truth). A mutating
+# barrier, but a benign platform-internal write (like remember/report), so it rides
+# ALL tiers rather than being orchestrator-only.
+_LINEAGE = {"record_run"}
 # READ-ONLY benchmark-task catalog — task selection advice is open to everyone
 # who can design/run an experiment (picking a task is still a human decision).
 _BENCH = {"search_benchmarks"}
@@ -3641,6 +3742,7 @@ _TIER_ORCHESTRATOR = (
     | _RECALL
     | _LITERATURE
     | _METRICS
+    | _LINEAGE
     | _BENCH
     | _REMEMBER
     | _ASK
@@ -3662,6 +3764,7 @@ _TIER_BUILDER = (
     | _RECALL
     | _LITERATURE
     | _METRICS
+    | _LINEAGE
     | _BENCH
     | _REMEMBER
     | _ASK
