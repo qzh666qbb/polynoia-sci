@@ -2376,6 +2376,128 @@ class _InferSchemaTool(_ToolBase):
         return result
 
 
+class _RunEtlTool(_ToolBase):
+    name = "run_etl"
+    is_concurrent_safe = True  # read-only pure transform; the caller saves the output
+    description = (
+        "Run an AUDITABLE ETL step chain on a tabular data file INSTEAD OF opaque "
+        "bash munging. data_path points at a .csv or .json (list of row objects) "
+        "file in the workspace; or pass rows inline. steps is a list of serializable "
+        "transforms: filter/map/reduce/join/groupBy/pivot/melt/impute/normalize/"
+        "coerceType (each {kind, params, label?}). map expressions run in a RESTRICTED "
+        "host evaluator (column refs + arithmetic/compare/boolean + a fixed math "
+        "whitelist) — never eval/exec, no attribute access, no imports, no arbitrary "
+        "calls. Returns the transformed rows (CAPPED preview, truthful row_count), a "
+        "per-step trace (rows_in/rows_out/ms, ok/error), and exported pandas/R/SQL "
+        "code. SQL is a CTE chain; pivot/melt emit honest PLACEHOLDERS (result column "
+        "names depend on data values unknown at export). CSV cells stay raw text so "
+        "leading-zero identifiers are not silently lost — cast types explicitly with "
+        "coerceType. Save the result as analysis/etl-<name>.json and record_run "
+        "(source=etl) so the chain feeds the lineage ledger. This never writes files."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "data_path": {
+                "type": "string",
+                "description": "Workspace path to a .csv or .json (list of row objects) data file.",
+            },
+            "rows": {
+                "type": "array",
+                "description": "Inline list of row objects. Alternative to data_path.",
+                "items": {"type": "object"},
+            },
+            "steps": {
+                "type": "array",
+                "description": "Ordered list of {kind, params, label?} transform steps.",
+                "items": {"type": "object"},
+            },
+            "export": {
+                "type": "array",
+                "description": "Code dialects to export (default pandas/r/sql). Pass [] to skip.",
+                "items": {"type": "string", "enum": ["pandas", "r", "sql"]},
+            },
+            "row_cap": {
+                "type": "integer",
+                "description": "Max rows in the returned preview (default 500). row_count stays truthful.",
+            },
+        },
+        "required": ["steps"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research import etl
+
+        steps_raw = args.get("steps")
+        if steps_raw is None:
+            return {"kind": "error", "error": "steps is required (a list of transform steps)"}
+        parsed = etl.pipeline_from_dict(steps_raw)
+        if parsed.is_err:
+            return {"kind": "error", "error": parsed.error.message}
+        steps = parsed.unwrap()
+
+        data_path = args.get("data_path")
+        inline_rows = args.get("rows")
+        if (data_path is None) == (inline_rows is None):
+            return {"kind": "error", "error": "provide exactly one of data_path / rows"}
+
+        def _load_text(raw_path: str) -> tuple[str, str | None]:
+            path = ctx._resolve_read(raw_path)
+            if not path.is_file():
+                return "", f"file not found: {raw_path}"
+            if path.stat().st_size > 5_000_000:
+                return "", f"file too large (>5MB): {raw_path}"
+            try:
+                return path.read_text(encoding="utf-8"), None
+            except (OSError, UnicodeDecodeError) as exc:
+                return "", f"cannot read {raw_path}: {exc}"
+
+        rows: Any
+        if data_path is not None:
+            if not isinstance(data_path, str) or not data_path.strip():
+                return {"kind": "error", "error": "data_path must be a non-empty string"}
+            text, err = _load_text(data_path)
+            if err:
+                return {"kind": "error", "error": err}
+            lower = data_path.lower()
+            if lower.endswith(".csv"):
+                # numeric=False keeps raw text: every type change is an explicit
+                # coerceType step, so leading-zero identifiers are never lost.
+                rows = [
+                    {k: _coerce_csv_cell(v, numeric=False) for k, v in rec.items()}
+                    for rec in csv.DictReader(text.splitlines())
+                ]
+            elif lower.endswith(".json"):
+                try:
+                    rows = _json.loads(text)
+                except ValueError as exc:
+                    return {"kind": "error", "error": f"invalid JSON in {data_path}: {exc}"}
+            else:
+                return {"kind": "error", "error": "data_path must end in .csv or .json"}
+        else:
+            rows = inline_rows
+        if not isinstance(rows, list):
+            return {"kind": "error", "error": "data must be a list of row objects"}
+        for i, r in enumerate(rows):
+            if not isinstance(r, dict):
+                return {"kind": "error", "error": f"row[{i}] must be an object"}
+
+        export = args.get("export")
+        if export is None:
+            dialects = ("pandas", "r", "sql")
+        elif isinstance(export, list) and all(isinstance(d, str) for d in export):
+            dialects = tuple(export)
+        else:
+            return {"kind": "error", "error": "export must be a list of dialect names (pandas/r/sql)"}
+
+        cap = args.get("row_cap", etl.ROW_PREVIEW_CAP)
+        if not isinstance(cap, int) or isinstance(cap, bool) or cap < 0:
+            return {"kind": "error", "error": "row_cap must be a non-negative integer"}
+
+        result = etl.run_pipeline(rows, steps)
+        return etl.pipeline_artifact(steps, result, dialects=dialects, row_cap=cap)
+
+
 class _RecordRunTool(_ToolBase):
     name = "record_run"
     # Mutating ledger write — a concurrency barrier (like report/remember), NOT
@@ -3765,6 +3887,7 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _CheckMetricsTool,
         _CheckDataQualityTool,
         _InferSchemaTool,
+        _RunEtlTool,
         _RecordRunTool,
         _SearchBenchmarksTool,
         _SearchLiteratureTool,
@@ -3801,9 +3924,10 @@ _RECALL = {"recall"}  # READ shared memory — everyone
 _LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ paper library + verify refs + external search — everyone
 # READ-ONLY experiment validation — everyone who can run an experiment must be
 # able to check its submission against the frozen baseline contract (check_metrics),
-# its raw data against declarative quality expectations (check_data_quality), and
-# infer its schema + drift vs a baseline (infer_schema).
-_METRICS = {"check_metrics", "check_data_quality", "infer_schema"}
+# its raw data against declarative quality expectations (check_data_quality),
+# infer its schema + drift vs a baseline (infer_schema), and tidy its data through
+# an auditable, code-exporting step chain (run_etl) instead of opaque bash.
+_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl"}
 # WRITE the structured experiment ledger (record_run) — everyone who can run an
 # experiment must be able to record it (the lineage source of truth). A mutating
 # barrier, but a benign platform-internal write (like remember/report), so it rides

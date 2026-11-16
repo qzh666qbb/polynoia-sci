@@ -70,6 +70,13 @@ df = pd.read_csv(RAW)
 - 随机过程固定 seed；
 - 脚本可重复运行且结果一致（幂等）。
 
+**可审计数据整理（run_etl，只读）**：清洗/整理优先走 `run_etl` 的**可序列化步骤链**，而非不透明 bash——每一步可复查、可重放、可导出代码。传 `data_path`（workspace 内 `.csv`/`.json` 行记录文件）或 `rows`（内联行对象）+ `steps`（有序 `{kind, params, label?}` 列表）。10 种变换：`filter`/`map`/`reduce`/`join`/`groupBy`/`pivot`/`melt`/`impute`/`normalize`/`coerceType`。返回三块：
+- **result**：变换后行（`rows` 是** capped 预览**，`row_count` 是真实总数，`rows_truncated` 明示截断）+ 逐步 `trace`（`rows_in`/`rows_out`/`ms`/`ok`/`error`）；某步失败即停，错误诚实入 trace，前序输出保留以便定位断点。
+- **code**：导出 `pandas`/`r`/`sql` 三语言脚本（`export` 可选方言，默认全出）。SQL 为 CTE 链；**`pivot`/`melt` 在 SQL 输出占位模板**（结果列名依赖导出时未知的数据值——诚实），pandas/R 出真实动态代码；复杂 `map` 表达式无法忠实翻译时出占位注释，绝不静默误译。
+- **steps**：原样回显步骤链，便于存档。
+
+口径与红线：`map` 表达式在**宿主受限求值器**里跑（列名引用 + 算术/比较/布尔 + 固定数学函数白名单），**绝不是 eval/exec、无属性访问、无 import、无任意调用**——表达式碰不到文件系统/网络/Python 全局。CSV 单元格按**原文**读入（`numeric=False`），带前导零的标识符保持 string，类型转换必须是**显式 `coerceType` 步骤**（不静默强转）。`run_etl` 只读不写文件：把返回的 artifact 存 `analysis/etl-<name>.json`，再调 `record_run`（`source=etl`，`inputs`=原始数据文件 ref，`outputs`=`analysis/etl-<name>.json` 及整理后数据），让「这份整理后数据由哪条步骤链、基于哪个数据版本产出」可血缘溯源；失败也留档，sha256 不传则诚实标 unknown。导出代码是忠实起点而非位级复现（浮点次序/空值语义跨引擎有别）。实验数据面板只读渲染步骤链 + trace + 导出代码。
+
 ### 阶段 4 · 统计检验选择
 按数据类型与目标选检验，并核查前提：
 - 两组均值比较：独立样本 t 检验（先查正态性/方差齐性，不满足用 Welch 或 Mann-Whitney）；配对设计用配对检验；

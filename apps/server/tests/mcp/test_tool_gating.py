@@ -45,8 +45,8 @@ RETRIEVE = {"read", "grep", "glob"}
 RECALL = {"recall"}
 LITERATURE = {"search_literature", "verify_citations", "search_papers"}
 # Read-only experiment validation (metric contract + data quality + schema
-# inference) rides every builder tier (incl. workers).
-METRICS = {"check_metrics", "check_data_quality", "infer_schema"}
+# inference + auditable ETL) rides every builder tier (incl. workers).
+METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl"}
 # Read-only benchmark-task catalog — selection advice for everyone.
 BENCH = {"search_benchmarks"}
 # WRITE the structured experiment ledger (record_run) — a benign platform-internal
@@ -307,6 +307,20 @@ def test_infer_schema_is_read_only_all_tiers():
     assert holders == {"orchestrator", "generalist", "group_member"}
     assert "infer_schema" not in DANGEROUS
     assert TOOL_REGISTRY["infer_schema"].is_concurrent_safe is True
+
+
+def test_run_etl_is_read_only_all_tiers():
+    """run_etl (ErgalicsStudio P1-5) is a read-only pure transform: it reads input
+    rows and returns transformed rows + a trace + exported code, writing nothing
+    (the caller saves the artifact). map expressions run in a restricted host
+    evaluator, never eval/exec. Every role that can run an experiment must be able
+    to tidy its data through an auditable chain instead of opaque bash, so it rides
+    all three tiers and is concurrency-safe — pin the holder set and the read-only
+    flag so a refactor cannot quietly restrict it or leak it into a write bucket."""
+    holders = {role for role in ROLE_TOOLS if "run_etl" in ROLE_TOOLS[role]}
+    assert holders == {"orchestrator", "generalist", "group_member"}
+    assert "run_etl" not in DANGEROUS
+    assert TOOL_REGISTRY["run_etl"].is_concurrent_safe is True
 
 
 def test_record_run_rides_all_tiers_but_is_not_dangerous():
