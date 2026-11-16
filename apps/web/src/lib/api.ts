@@ -499,7 +499,15 @@ export const api = {
 	/** Installed skill packages (folder per skill). */
 	listSkills: () =>
 		getJSON<
-			{ name: string; description: string; path: string; builtin?: boolean }[]
+			{
+				name: string;
+				description: string;
+				path: string;
+				builtin?: boolean;
+				origin?: string;
+				source?: string | null;
+				trusted?: boolean;
+			}[]
 		>("/api/skills"),
 	/** Install skill(s) from a git URL or local path. A source can be a single
 	 * skill OR a collection (e.g. a plugin's skills/), so it returns a LIST. */

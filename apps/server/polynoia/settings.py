@@ -55,6 +55,14 @@ class Settings(BaseSettings):
     # the GFW). Set POLYNOIA_GIT_PROXY to override explicitly (e.g.
     # http://127.0.0.1:7890).
     git_proxy: str | None = None
+    # Skill source-trust whitelist (CogitoAgent R5.4 借鉴). Skills cloned from a
+    # git URL are UNTRUSTED by default; only sources listed here are trusted.
+    # builtin/local skills are always trusted. An untrusted skill bound in a
+    # session tightens that session's effective approval mode to manual (only
+    # narrows, never loosens). Entries are repo/org URLs, e.g.
+    # POLYNOIA_TRUSTED_SKILL_SOURCES='["https://github.com/obra/superpowers"]'.
+    # Trust proves origin, not content safety.
+    trusted_skill_sources: list[str] = []
     db_url: str = f"sqlite+aiosqlite:///{Path.home() / '.polynoia' / 'polynoia.db'}"
     files_dir: Path = Path.home() / ".polynoia" / "files"
     sandbox_root: Path = Path.home() / "sandbox" / "polynoia"

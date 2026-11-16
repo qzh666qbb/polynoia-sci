@@ -25,8 +25,9 @@ from polynoia.approval_policy import (
     arguments_digest,
     classify_tool,
 )
+from polynoia.skills import session_has_untrusted_bound_skill, untrusted_installed_names
 from polynoia.storage.db import SessionLocal
-from polynoia.storage.models import ConversationRow, ToolApprovalRow
+from polynoia.storage.models import AgentRow, ConversationRow, ToolApprovalRow
 from polynoia.storage.repo.tool_approvals import cancel_tool_approvals, expire_tool_approvals
 
 router = APIRouter()
@@ -91,6 +92,25 @@ async def _conversation(session, conv_id: str, actor: str | None = None) -> Conv
     if actor is not None and actor not in (conv.members or []):
         raise HTTPException(403, "agent is not a conversation member")
     return conv
+
+
+async def _session_untrusted_skill(session, conv: ConversationRow) -> bool:
+    """Conservative source-trust attribution (CogitoAgent P0-1): any untrusted
+    skill bound among the conversation's member agents tightens the session.
+    The fast path skips the DB when no untrusted skill is installed at all, so
+    builtin/local-only setups see zero extra reads on the approval hot path."""
+    if not conv.members or not untrusted_installed_names():
+        return False
+    rows = (await session.execute(
+        select(AgentRow.skills).where(AgentRow.id.in_(conv.members))
+    )).scalars().all()
+    bound = [
+        s.get("name")
+        for skills in rows
+        for s in (skills or [])
+        if isinstance(s, dict) and s.get("name")
+    ]
+    return session_has_untrusted_bound_skill(bound)
 
 
 def _view(row: ToolApprovalRow, *, include_args: bool = True) -> dict:
@@ -169,7 +189,10 @@ async def prepare_tool_approval(conv_id: str, body: ApprovalRequest, request: Re
                 raise HTTPException(409, "approval id already bound to another request")
             # Retrying preparation never resurrects rejected/consumed requests.
         else:
-            verdict = classify_tool(conv.approval_mode, body.tool_name, body.args)
+            verdict = classify_tool(
+                conv.approval_mode, body.tool_name, body.args,
+                untrusted_skill_active=await _session_untrusted_skill(session, conv),
+            )
             now = datetime.utcnow()
             row = ToolApprovalRow(
                 id=body.id, conv_id=conv_id, agent_id=actor,

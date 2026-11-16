@@ -58,6 +58,47 @@ def test_digest_binds_exact_arguments_and_tool():
         classify_tool("typo", "bash", {})
 
 
+# ── Skill source-trust tightening (CogitoAgent P0-1) ────────────────────
+
+
+@pytest.mark.parametrize("mode,tool,args,ask", [
+    ("full_access", "write", {"path": "results.csv"}, True),
+    ("full_access", "edit", {"path": "results.csv"}, True),
+    ("full_access", "bash", {"command": "python analysis.py"}, True),
+    ("full_access", "bash", {"command": "pwd"}, True),
+    ("full_access", "run_background", {"command": "python x.py"}, True),
+    ("full_access", "read", {"path": "results.csv"}, False),
+    ("full_access", "dispatch", {}, False),
+    ("auto", "write", {"path": "results.csv"}, True),
+    ("auto", "bash", {"command": "ls -lah src"}, True),
+    ("auto", "read", {"path": "results.csv"}, False),
+])
+def test_untrusted_skill_tightens_to_manual(mode, tool, args, ask):
+    assert classify_tool(mode, tool, args, untrusted_skill_active=True).ask is ask
+
+
+def test_untrusted_skill_never_loosens_or_bypasses_l3():
+    # manual is already the strictest mode; the flag changes nothing there.
+    for tool, args in [
+        ("write", {"path": "x"}), ("read", {"path": "x"}), ("bash", {"command": "pwd"}),
+    ]:
+        assert classify_tool("manual", tool, args, untrusted_skill_active=True) == classify_tool(
+            "manual", tool, args
+        )
+    # The L3 high-risk floor still asks in full_access, with its own reason.
+    dec = classify_tool("full_access", "bash", {"command": "rm -rf /"}, untrusted_skill_active=True)
+    assert dec.ask is True
+    assert dec.reason.startswith("high_risk:")
+
+
+def test_untrusted_skill_reason_is_attributed_and_default_unchanged():
+    dec = classify_tool("full_access", "write", {"path": "results.csv"}, untrusted_skill_active=True)
+    assert dec.ask is True
+    assert dec.reason == "untrusted_skill:workspace_edit"
+    # Without the flag, full_access still allows — no regression to the base path.
+    assert classify_tool("full_access", "write", {"path": "results.csv"}).ask is False
+
+
 @pytest.fixture
 def ctx(tmp_path):
     context = ToolContext(conv_id="conv-a", agent_id="adapter", turn_agent_id="agent-a")

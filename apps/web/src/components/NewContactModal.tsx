@@ -111,7 +111,14 @@ export function NewContactModal({
 	// Skills: a contact binds installed skill PACKAGES by name (placed into its
 	// sandbox at spawn). Install new ones from a git URL / local path.
 	const [installedSkills, setInstalledSkills] = useState<
-		{ name: string; description: string; builtin?: boolean }[]
+		{
+			name: string;
+			description: string;
+			builtin?: boolean;
+			origin?: string;
+			source?: string | null;
+			trusted?: boolean;
+		}[]
 	>([]);
 	const [boundSkills, setBoundSkills] = useState<Set<string>>(
 		() => new Set((editing?.skills ?? []).map((s) => s.name)),
@@ -715,8 +722,18 @@ export function NewContactModal({
 																					{on && <Check size={11} />}
 																				</span>
 																				<span className="min-w-0">
-																					<span className="block text-[12.5px] font-mono text-[var(--color-fg)] truncate">
-																						{s.name}
+																					<span className="flex items-center gap-1.5 min-w-0">
+																						<span className="text-[12.5px] font-mono text-[var(--color-fg)] truncate">
+																							{s.name}
+																						</span>
+																						{!s.builtin && s.trusted === false && (
+																							<span
+																								className="flex-shrink-0 px-1 py-px rounded text-[9.5px] border border-[var(--color-red)]/40 text-[var(--color-red)] bg-[var(--color-red-soft)]/30"
+																								title="来源不可信：信任标记仅证明来源，不证明内容安全。装配后本会话的工具审批将收紧为手动确认。"
+																							>
+																								不可信来源
+																							</span>
+																						)}
 																					</span>
 																					{s.description && (
 																						<span className="block text-[11px] text-[var(--color-fg-3)] truncate">

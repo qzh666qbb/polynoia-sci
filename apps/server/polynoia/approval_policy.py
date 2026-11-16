@@ -123,7 +123,7 @@ def high_risk_shell(command: Any) -> str | None:
     return None
 
 
-def classify_tool(mode: str, tool: str, arguments: dict[str, Any]) -> ApprovalDecision:
+def _classify_mode(mode: str, tool: str, arguments: dict[str, Any]) -> ApprovalDecision:
     if mode not in APPROVAL_MODES:
         raise ValueError("invalid approval mode")
     # U7 L3 floor (§14.4): irreversible / host-level / external-publish shell
@@ -159,3 +159,29 @@ def classify_tool(mode: str, tool: str, arguments: dict[str, Any]) -> ApprovalDe
     if tool == "resolve_conflict":
         return ApprovalDecision(True, "conflict_write")
     return ApprovalDecision(True, "unknown_tool")
+
+
+def classify_tool(
+    mode: str,
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    untrusted_skill_active: bool = False,
+) -> ApprovalDecision:
+    """Classify a tool call, then apply the skill source-trust dimension.
+
+    ``untrusted_skill_active`` means an untrusted-source skill is bound in this
+    session (conservative session-level attribution). It ONLY TIGHTENS: the
+    effective mode is capped at ``manual`` so a call that full_access/auto would
+    have allowed now asks. It never loosens a decision, never bypasses the L3
+    high-risk floor (which asks in every mode), and never touches the SHA256
+    param binding (enforced separately in mcp/approval.py). The trust check
+    wraps EVERY return path of the mode classifier — no early-return escape.
+    """
+    decision = _classify_mode(mode, tool, arguments)
+    if not untrusted_skill_active or mode == "manual":
+        return decision
+    tightened = _classify_mode("manual", tool, arguments)
+    if tightened.ask and not decision.ask:
+        return ApprovalDecision(True, f"untrusted_skill:{tightened.reason}")
+    return decision

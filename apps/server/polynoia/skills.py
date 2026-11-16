@@ -24,16 +24,24 @@ adapter-native skills dir so the underlying CLI discovers them.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import shutil
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
 
+from polynoia.governance.skill_trust import session_has_untrusted_skill, source_trusted
 from polynoia.settings import settings
 
 _NAME_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 _NATIVE_SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 BUILTIN_SKILLS_DIR = Path(__file__).resolve().parent / "builtin_skills"
+# Sidecar registry of installed-skill provenance (origin + source). A dotfile so
+# it is never mistaken for a skill folder by _iter_skill_dirs. Trust is always
+# re-derived from the current whitelist, so revoking trust takes effect without
+# reinstalling; the stored ``trusted`` flag is an informational snapshot.
+_PROVENANCE_FILENAME = ".provenance.json"
 
 # Adapter id -> (base scope, native path below that scope). Keeping discovery
 # declarative means a future adapter adds one layout instead of another branch
@@ -108,16 +116,26 @@ def read_skill_instructions(name: str) -> dict | None:
 def list_skills() -> list[dict]:
     """Available skills: built-ins plus installed packages.
 
-    User-installed skills with the same name override bundled ones.
+    User-installed skills with the same name override bundled ones. Each entry
+    carries ``origin`` (builtin/local/git/unknown) and ``trusted`` so the UI can
+    show source provenance. Trust proves origin, not content safety.
     """
     out: dict[str, dict] = {}
     for d in _iter_skill_dirs(BUILTIN_SKILLS_DIR):
         m = _parse_skill_md(d)
-        out[m["name"]] = {**m, "path": str(d), "builtin": True}
+        out[m["name"]] = {**m, "path": str(d), "builtin": True, "origin": "builtin", "trusted": True}
+    prov = _load_provenance()
+    wl = settings.trusted_skill_sources
     for d in _iter_skill_dirs(settings.skills_dir):
         if d.is_dir() and not d.name.startswith("."):
             m = _parse_skill_md(d)
-            out[m["name"]] = {**m, "path": str(d), "builtin": False}
+            rec = prov.get(d.name) or {}
+            origin = rec.get("origin", "unknown")
+            out[m["name"]] = {
+                **m, "path": str(d), "builtin": False, "origin": origin,
+                "source": rec.get("source"),
+                "trusted": source_trusted(origin, rec.get("source"), wl),
+            }
     return sorted(out.values(), key=lambda s: s["name"])
 
 
@@ -129,6 +147,73 @@ def _iter_skill_dirs(root: Path) -> list[Path]:
         for d in sorted(root.iterdir())
         if d.is_dir() and not d.name.startswith(".") and (d / "SKILL.md").is_file()
     ]
+
+
+def _provenance_path() -> Path:
+    return settings.skills_dir / _PROVENANCE_FILENAME
+
+
+def _load_provenance() -> dict[str, dict]:
+    """Read the installed-skill provenance registry. Missing/corrupt → {} (an
+    installed skill with no record is then conservatively untrusted)."""
+    path = _provenance_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def record_skill_provenance(name: str, *, origin: str, source: str | None) -> None:
+    """Record where an installed skill came from. ``trusted`` is a snapshot for
+    display; resolution always re-derives from the live whitelist."""
+    safe = _safe_name(name)
+    if not safe:
+        return
+    prov = _load_provenance()
+    prov[safe] = {
+        "origin": origin,
+        "source": source,
+        "trusted": source_trusted(origin, source, settings.trusted_skill_sources),
+    }
+    settings.skills_dir.mkdir(parents=True, exist_ok=True)
+    _provenance_path().write_text(
+        json.dumps(prov, ensure_ascii=False, indent=2, sort_keys=True), "utf-8"
+    )
+
+
+def builtin_skill_names() -> set[str]:
+    return {d.name for d in _iter_skill_dirs(BUILTIN_SKILLS_DIR)}
+
+
+def untrusted_installed_names() -> set[str]:
+    """Installed skill folder names that resolve untrusted under the current
+    whitelist. Empty when only builtin/local/whitelisted skills are installed —
+    the fast path that keeps approval preparation free of extra DB reads."""
+    prov = _load_provenance()
+    wl = settings.trusted_skill_sources
+    return {
+        d.name
+        for d in _iter_skill_dirs(settings.skills_dir)
+        if not source_trusted(
+            (prov.get(d.name) or {}).get("origin", "unknown"),
+            (prov.get(d.name) or {}).get("source"),
+            wl,
+        )
+    }
+
+
+def session_has_untrusted_bound_skill(bound_names: Iterable[str]) -> bool:
+    """Conservative session attribution: any untrusted skill bound among the
+    conversation's agents tightens the session. Builtins are always trusted."""
+    return session_has_untrusted_skill(
+        (_safe_name(n) for n in bound_names if n),
+        builtin_names=builtin_skill_names(),
+        provenance=_load_provenance(),
+        whitelist=settings.trusted_skill_sources,
+    )
 
 
 def find_skill_dir(name: str) -> Path | None:
@@ -289,6 +374,11 @@ async def install_skill(source: str, name: str | None = None) -> list[dict]:
         seen: dict[str, dict] = {}
         for s in installed:
             seen[s["name"]] = s
+        # Record source provenance: git clones are untrusted unless whitelisted;
+        # local installs are user-controlled (trusted). Fail-closed source gov.
+        origin = "git" if is_git else "local"
+        for s in seen.values():
+            record_skill_provenance(s["name"], origin=origin, source=source)
         return list(seen.values())
     finally:
         if tmp is not None and tmp.exists():
@@ -302,5 +392,13 @@ def remove_skill(name: str) -> bool:
     dest = settings.skills_dir / safe
     if dest.is_dir():
         shutil.rmtree(dest, ignore_errors=True)
+        # Drop the provenance record so a removed skill leaves no stale trust
+        # state. Builtins live elsewhere and are never removable here.
+        prov = _load_provenance()
+        if safe in prov:
+            prov.pop(safe, None)
+            _provenance_path().write_text(
+                json.dumps(prov, ensure_ascii=False, indent=2, sort_keys=True), "utf-8"
+            )
         return True
     return False

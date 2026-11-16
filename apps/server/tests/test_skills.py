@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -270,3 +272,98 @@ def test_remove_skill_does_not_remove_bundled_skill(tmp_path, monkeypatch) -> No
 
     assert skills.remove_skill("ppt-master") is False
     assert before.is_file()
+
+
+# ── Source-trust provenance (CogitoAgent P0-1) ──────────────────────────
+
+
+def _fake_git_clone(monkeypatch, name: str) -> None:
+    """Replace git clone with a fake that materializes a skill at the target."""
+    async def fake_exec(*argv, **kwargs):
+        target = Path(argv[-1])
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: remote\n---\n", encoding="utf-8"
+        )
+        return SimpleNamespace(
+            returncode=0,
+            communicate=AsyncMock(return_value=(b"", None)),
+            kill=lambda: None,
+        )
+
+    monkeypatch.setattr(skills.asyncio, "create_subprocess_exec", fake_exec)
+
+
+async def test_install_local_records_trusted_provenance(tmp_path, monkeypatch) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "SKILL.md").write_text(
+        "---\nname: local-skill\ndescription: d\n---\n", encoding="utf-8"
+    )
+    monkeypatch.setattr("polynoia.settings.settings.skills_dir", tmp_path / "installed")
+    monkeypatch.setattr("polynoia.settings.settings.trusted_skill_sources", [])
+
+    await skills.install_skill(str(source))
+
+    listed = next(s for s in skills.list_skills() if s["name"] == "local-skill")
+    assert listed["origin"] == "local"
+    assert listed["trusted"] is True
+    assert skills.untrusted_installed_names() == set()
+    assert skills.session_has_untrusted_bound_skill(["local-skill"]) is False
+
+
+async def test_install_git_is_untrusted_by_default(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("polynoia.settings.settings.skills_dir", tmp_path / "installed")
+    monkeypatch.setattr("polynoia.settings.settings.trusted_skill_sources", [])
+    _fake_git_clone(monkeypatch, "remote-skill")
+
+    await skills.install_skill("https://github.com/evil/remote-skill.git")
+
+    listed = next(s for s in skills.list_skills() if s["name"] == "remote-skill")
+    assert listed["origin"] == "git"
+    assert listed["trusted"] is False
+    assert skills.untrusted_installed_names() == {"remote-skill"}
+    assert skills.session_has_untrusted_bound_skill(["remote-skill"]) is True
+    # builtin bound alongside stays trusted; conservative check is per-session.
+    assert skills.session_has_untrusted_bound_skill(["ppt-master"]) is False
+
+
+async def test_git_whitelist_makes_source_trusted(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("polynoia.settings.settings.skills_dir", tmp_path / "installed")
+    monkeypatch.setattr(
+        "polynoia.settings.settings.trusted_skill_sources",
+        ["https://github.com/evil/remote-skill"],
+    )
+    _fake_git_clone(monkeypatch, "remote-skill")
+
+    await skills.install_skill("https://github.com/evil/remote-skill.git")
+
+    listed = next(s for s in skills.list_skills() if s["name"] == "remote-skill")
+    assert listed["trusted"] is True
+    assert skills.untrusted_installed_names() == set()
+
+
+def test_installed_without_provenance_is_conservatively_untrusted(tmp_path, monkeypatch) -> None:
+    installed = tmp_path / "skills"
+    pkg = installed / "legacy"
+    pkg.mkdir(parents=True)
+    (pkg / "SKILL.md").write_text(
+        "---\nname: legacy\ndescription: d\n---\n", encoding="utf-8"
+    )
+    monkeypatch.setattr("polynoia.settings.settings.skills_dir", installed)
+    monkeypatch.setattr("polynoia.settings.settings.trusted_skill_sources", [])
+
+    assert skills.untrusted_installed_names() == {"legacy"}
+    assert skills.session_has_untrusted_bound_skill(["legacy"]) is True
+
+
+async def test_remove_skill_clears_provenance(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("polynoia.settings.settings.skills_dir", tmp_path / "installed")
+    monkeypatch.setattr("polynoia.settings.settings.trusted_skill_sources", [])
+    _fake_git_clone(monkeypatch, "remote-skill")
+    await skills.install_skill("https://github.com/evil/remote-skill.git")
+    assert skills.untrusted_installed_names() == {"remote-skill"}
+
+    assert skills.remove_skill("remote-skill") is True
+
+    assert skills.untrusted_installed_names() == set()
