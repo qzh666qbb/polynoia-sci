@@ -158,6 +158,51 @@ async def test_failed_retry_policy_gates_dispatch(fresh_db) -> None:
     assert (await EFFECTS.get(ok.effect_id)).attempt == 2
 
 
+async def test_non_retriable_error_code_blocks_policy_retry(fresh_db) -> None:
+    """Error-taxonomy tightening (P1-2 / Ergalics P0-5): a KNOWN non-retriable
+    failure (EDENIED) cannot be fixed by retrying, so dispatch blocks EVEN with an
+    idempotent retry_policy. This only tightens — retry_policy + INV-09 still gate."""
+    rid = await _run()
+    h = await _prepare(rid, retry_policy="idempotent")
+    await EFFECTS.dispatch(h.effect_id)
+    await EFFECTS.fail(h.effect_id, error_code="EDENIED")
+    assert await EFFECTS.dispatch(h.effect_id) is False  # taxonomy forbids
+    assert (await EFFECTS.get(h.effect_id)).attempt == 1
+
+
+async def test_retriable_error_code_allows_policy_retry(fresh_db) -> None:
+    """A canonical transient code (ETIMEOUT) stays retriable under an idempotent
+    policy — the taxonomy gate must not block legitimate transient retries."""
+    rid = await _run()
+    h = await _prepare(rid, retry_policy="idempotent")
+    await EFFECTS.dispatch(h.effect_id)
+    await EFFECTS.fail(h.effect_id, error_code="ETIMEOUT")
+    assert await EFFECTS.dispatch(h.effect_id) is True
+    assert (await EFFECTS.get(h.effect_id)).attempt == 2
+
+
+async def test_legacy_error_code_retry_behavior_unchanged(fresh_db) -> None:
+    """Regression pin: legacy codes (E_IO) are ABSENT from the canonical deny-list,
+    so the additive gate leaves their existing retry behavior untouched."""
+    rid = await _run()
+    h = await _prepare(rid, retry_policy="idempotent")
+    await EFFECTS.dispatch(h.effect_id)
+    await EFFECTS.fail(h.effect_id, error_code="E_IO")
+    assert await EFFECTS.dispatch(h.effect_id) is True
+    assert (await EFFECTS.get(h.effect_id)).attempt == 2
+
+
+async def test_non_retriable_code_still_respects_inv09(fresh_db) -> None:
+    """The taxonomy gate sits AFTER the INV-09 unknown guard: an unknown effect
+    raises EffectConflictError regardless of error_code (never blindly retried)."""
+    rid = await _run()
+    h = await _prepare(rid, retry_policy="idempotent")
+    await EFFECTS.dispatch(h.effect_id)
+    await EFFECTS.mark_unknown(h.effect_id)
+    with pytest.raises(EffectConflictError):
+        await EFFECTS.dispatch(h.effect_id)
+
+
 async def test_reconcile_illegal_transition_raises(fresh_db) -> None:
     rid = await _run()
     h = await _prepare(rid)

@@ -303,11 +303,20 @@ class _ToolBase:
     is_concurrent_safe: ClassVar[bool] = False
 
     def spec(self) -> Tool:
+        from polynoia.approval_policy import is_destructive_tool
+
+        # readOnlyHint reflects the runtime parallel-safety flag (is_concurrent_safe,
+        # pinned equal to approval_policy.is_read_only_tool); destructiveHint is
+        # DERIVED from approval_policy's risk buckets so the hint and the approval
+        # gate share one danger taxonomy. Both are advisory — never a boundary.
         return Tool(
             name=self.name,
             description=self.description,
             inputSchema=self.input_schema,
-            annotations=ToolAnnotations(readOnlyHint=self.is_concurrent_safe),
+            annotations=ToolAnnotations(
+                readOnlyHint=self.is_concurrent_safe,
+                destructiveHint=is_destructive_tool(self.name),
+            ),
         )
 
     async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:

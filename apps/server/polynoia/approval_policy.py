@@ -185,3 +185,49 @@ def classify_tool(
     if tightened.ask and not decision.ask:
         return ApprovalDecision(True, f"untrusted_skill:{tightened.reason}")
     return decision
+
+
+# ── MCP annotation hints (CogitoAgent P1-2) ──────────────────────────────────
+# ADVISORY metadata for the host CLI (MCP readOnlyHint / destructiveHint), NOT an
+# approval boundary: classify_tool(mode, tool, arguments) above stays authoritative
+# because a tool NAME alone cannot certify safety (arguments decide). The point of
+# deriving destructiveHint here is to keep ONE danger taxonomy — the hint and the
+# gate read the same risk buckets, so they cannot fork into two lists.
+
+# The classifier's own mutating / process-control / conflict-write reason buckets.
+_DESTRUCTIVE_BUCKETS = frozenset(
+    {"workspace_edit", "shell_command", "process_control", "conflict_write"}
+)
+# Read-only / idempotent tools (no conflicting side effects). Mirrors the per-tool
+# ``is_concurrent_safe`` runtime flag; a regression test pins the two sets equal so
+# the annotation hint and the concurrency gate never drift apart. Note this is
+# broader than _READ_TOOLS: read-only coordination lookups (recall / literature /
+# templates / budget) are bucketed "collaboration" by the approval classifier yet
+# are genuinely side-effect-free, so they belong here for parallelization.
+_READ_ONLY_TOOLS = frozenset(
+    {
+        "read", "grep", "glob", "wait", "recall", "check_metrics",
+        "search_benchmarks", "search_literature", "verify_citations",
+        "search_papers", "get_budget", "search_templates", "get_template",
+    }
+)
+
+
+def is_destructive_tool(name: str) -> bool:
+    """Name-level destructiveHint, DERIVED from the approval classifier's risk
+    bucket (no parallel DANGEROUS list). Argument-sensitive high-risk shell forms
+    are caught at call time by high_risk_shell, not by this static hint."""
+    return _classify_mode("manual", name, {}).reason in _DESTRUCTIVE_BUCKETS
+
+
+def is_read_only_tool(name: str) -> bool:
+    """Name-level readOnlyHint source: side-effect-free / idempotent tools."""
+    return name in _READ_ONLY_TOOLS
+
+
+def tool_annotation_hints(name: str) -> dict[str, bool]:
+    """The MCP annotation hints for a tool name (advisory, host-CLI facing)."""
+    return {
+        "readOnlyHint": is_read_only_tool(name),
+        "destructiveHint": is_destructive_tool(name),
+    }

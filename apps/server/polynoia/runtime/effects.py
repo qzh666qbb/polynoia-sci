@@ -32,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from polynoia.domain.errors import NON_RETRIABLE_ERROR_CODES
 from polynoia.governance.principals import DEFAULT_LOCAL_HUMAN_PRINCIPAL_ID
 from polynoia.runtime.events import EventEnvelope, new_id
 from polynoia.storage import db as db_module
@@ -219,6 +220,13 @@ class EffectManager:
             if eff.status == "failed":
                 if eff.retry_policy not in _RETRYABLE_POLICY:
                     return False  # policy forbids retry
+                # Error-taxonomy tightening (CogitoAgent P1-2 / Ergalics P0-5):
+                # a KNOWN non-retriable failure (denied/invalid/conflict/…) cannot
+                # be fixed by retrying. Canonical codes only — legacy/unknown codes
+                # are absent from the deny-list, so existing behavior is unchanged.
+                # This only TIGHTENS; INV-09 (unknown) and retry_policy still gate.
+                if eff.error_code in NON_RETRIABLE_ERROR_CODES:
+                    return False
                 eff.attempt += 1
             elif eff.status not in _DISPATCHABLE:
                 return False
