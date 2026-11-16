@@ -9,6 +9,9 @@ import type {
 	EmbeddingConfigView,
 	IndexStatus,
 	InterventionSummary,
+	LineageGraph,
+	LineageImpact,
+	LineageRun,
 	Literature,
 	LiteratureSearchHit,
 	MediationPicture,
@@ -1422,6 +1425,58 @@ export const api = {
 			workspace_id: workspaceId ?? null,
 			top_k: topK,
 		}),
+
+	// ── Scientific-data lineage (ErgalicsStudio P0-1) ──
+	// Read-only ledger surface. Workspace-scoped like literature; a workspace-less
+	// solo conv scopes by convId. Recording happens server-side via the record_run
+	// MCP tool, so the web client only reads + exports.
+	listLineageRuns: (params?: {
+		workspaceId?: string | null;
+		convId?: string | null;
+	}) => {
+		const qs = new URLSearchParams();
+		if (params?.workspaceId) qs.set("workspace_id", params.workspaceId);
+		if (params?.convId) qs.set("conv_id", params.convId);
+		const suffix = qs.toString() ? `?${qs.toString()}` : "";
+		return getJSON<{ runs: LineageRun[]; label: string }>(
+			`/api/lineage/runs${suffix}`,
+		);
+	},
+	getLineage: (params?: {
+		workspaceId?: string | null;
+		convId?: string | null;
+	}) => {
+		const qs = new URLSearchParams();
+		if (params?.workspaceId) qs.set("workspace_id", params.workspaceId);
+		if (params?.convId) qs.set("conv_id", params.convId);
+		const suffix = qs.toString() ? `?${qs.toString()}` : "";
+		return getJSON<LineageGraph>(`/api/lineage${suffix}`);
+	},
+	getLineageImpact: (
+		node: string,
+		params?: {
+			workspaceId?: string | null;
+			convId?: string | null;
+			direction?: "downstream" | "upstream";
+			maxDepth?: number;
+		},
+	) => {
+		const qs = new URLSearchParams({ node });
+		if (params?.workspaceId) qs.set("workspace_id", params.workspaceId);
+		if (params?.convId) qs.set("conv_id", params.convId);
+		if (params?.direction) qs.set("direction", params.direction);
+		if (params?.maxDepth != null) qs.set("max_depth", String(params.maxDepth));
+		return getJSON<LineageImpact>(`/api/lineage/impact?${qs.toString()}`);
+	},
+	exportLineage: (
+		format: "json" | "graphml",
+		params?: { workspaceId?: string | null; convId?: string | null },
+	) => {
+		const qs = new URLSearchParams({ format });
+		if (params?.workspaceId) qs.set("workspace_id", params.workspaceId);
+		if (params?.convId) qs.set("conv_id", params.convId);
+		triggerDownload(`/api/lineage/export?${qs.toString()}`);
+	},
 
 	// ── U8 mediation panel (§20.4, §21.2/21.4/21.5) ──────────────────
 	/** One conv's mediation picture: server resolves the latest Run, ensures an

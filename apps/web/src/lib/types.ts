@@ -538,6 +538,86 @@ export type LiteratureSearchHit = {
 	content: string;
 };
 
+// ── Scientific-data lineage (ErgalicsStudio P0-1) ───────────────────
+// Mirrors polynoia/research/lineage.py + storage/repo/lineage.py. The ledger is a
+// file→run→file DAG: a run consumes input files and produces output files, so
+// "which experiment, on which data version, produced this figure" is a traversal.
+// Honest coverage: lineage covers ONLY recorded runs (the `label`); historical
+// skill CSV ledgers are not backfilled. sha256="unknown" when content wasn't hashed.
+
+export type LineageRunSource =
+	| "experiment"
+	| "analysis"
+	| "figure"
+	| "etl"
+	| "import"
+	| "manual";
+
+export type LineageRunStatus = "ok" | "failed" | "killed" | "superseded";
+
+export type LineageFileRef = {
+	file_id: string;
+	path: string;
+	sha256: string;
+};
+
+/** One recorded run — mirrors repo `_run_dict` (RunRecord fields + scope keys). */
+export type LineageRun = {
+	run_id: string;
+	scope_id: string;
+	workspace_id: string | null;
+	conv_id: string | null;
+	source: LineageRunSource;
+	label: string;
+	status: LineageRunStatus;
+	params: Record<string, unknown>;
+	metrics: Record<string, unknown>;
+	seed: string | null;
+	error: string | null;
+	parent_run: string | null;
+	code_commit: string | null;
+	note: string | null;
+	inputs: LineageFileRef[];
+	outputs: LineageFileRef[];
+	input_hash: string;
+	output_hash: string;
+	created_at: string;
+};
+
+export type LineageNode = {
+	id: string;
+	kind: "file" | "run";
+	label: string;
+	attrs: Record<string, unknown>;
+};
+
+export type LineageEdge = {
+	src: string;
+	dst: string;
+	kind: "input" | "output";
+};
+
+/** GET /api/lineage — graph + longest-path layers + run count + honest label. */
+export type LineageGraph = {
+	nodes: LineageNode[];
+	edges: LineageEdge[];
+	layers: Record<string, number>;
+	run_count: number;
+	label: string;
+};
+
+/** GET /api/lineage/impact — BFS reachability from one node. */
+export type LineageImpact = {
+	root: string;
+	direction: "downstream" | "upstream";
+	found: boolean;
+	reachable: string[];
+	edges: LineageEdge[];
+	depths: Record<string, number>;
+	truncated: boolean;
+	label: string;
+};
+
 // ── U8 mediation panel (§20.4, §21.2/21.4/21.5) ──────────────────────
 // Mirrors the server projections in polynoia/mediation/{inspector,guidance,
 // intervention,checkpoint}.py. 已回答 (answered) ≠ 已应用 (applied): answering a

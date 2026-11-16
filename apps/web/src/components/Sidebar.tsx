@@ -6,6 +6,7 @@ import {
 	ChevronLeft,
 	ChevronRight,
 	FolderPlus,
+	GitBranch,
 	MoreHorizontal,
 	PanelLeftClose,
 	PanelLeftOpen,
@@ -677,6 +678,15 @@ export function Sidebar({
 					</button>
 					<button
 						type="button"
+						onClick={() => setView("lineage")}
+						title={t("lineage", lang)}
+						aria-label={t("lineage", lang)}
+						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
+					>
+						<GitBranch size={15} />
+					</button>
+					<button
+						type="button"
 						onClick={() => setView("archive")}
 						title={t("viewArchive", lang)}
 						aria-label={t("viewArchive", lang)}
@@ -874,6 +884,16 @@ export function Sidebar({
 							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
 						>
 							<BookOpen size={15} />
+						</button>
+						{/* 数据血缘 — 实验台账的 file→run→file 溯源视图。 */}
+						<button
+							type="button"
+							onClick={() => setView("lineage")}
+							title={t("lineage", lang)}
+							aria-label={t("lineage", lang)}
+							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
+						>
+							<GitBranch size={15} />
 						</button>
 						{/* Archive entry — archived conversations leave the flat list; this
               is the only Layer-1 way back to them. */}
