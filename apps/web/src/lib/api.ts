@@ -18,6 +18,9 @@ import type {
 	MediationSession,
 	Provider,
 	ProxyKind,
+	ReproDriftReport,
+	ReproLockRow,
+	ReproReproduceReport,
 	ResolveCheckpointResult,
 	RespondCheckpointResult,
 	Server,
@@ -1477,6 +1480,88 @@ export const api = {
 		if (params?.convId) qs.set("conv_id", params.convId);
 		triggerDownload(`/api/lineage/export?${qs.toString()}`);
 	},
+
+	// ── Reproduction locks (ErgalicsStudio P0-2) ──
+	// Freeze a recorded run's inputs + contract; verify six-category drift;
+	// reproduce = tolerance-compare an already-recorded rerun (never re-executes).
+	// Workspace-scoped like lineage. The HTML export embeds a page validator.
+	listReproLocks: (params?: {
+		workspaceId?: string | null;
+		convId?: string | null;
+	}) => {
+		const qs = new URLSearchParams();
+		if (params?.workspaceId) qs.set("workspace_id", params.workspaceId);
+		if (params?.convId) qs.set("conv_id", params.convId);
+		const suffix = qs.toString() ? `?${qs.toString()}` : "";
+		return getJSON<{ locks: ReproLockRow[]; label: string }>(
+			`/api/repro/locks${suffix}`,
+		);
+	},
+	createReproLock: (body: {
+		run_id: string;
+		workspace_id?: string | null;
+		conv_id?: string | null;
+		llm_metrics?: string[];
+		tolerance_mode?: "cpu" | "gpu";
+		prompt_hash?: string;
+		model_version?: string;
+	}) =>
+		postJSON<{
+			kind: string;
+			lock_hash: string;
+			lock: ReproLockRow["lock"];
+			label: string;
+		}>("/api/repro/lock", body),
+	deleteReproLock: (
+		runId: string,
+		params?: { workspaceId?: string | null; convId?: string | null },
+	) => {
+		const qs = new URLSearchParams({ run_id: runId });
+		if (params?.workspaceId) qs.set("workspace_id", params.workspaceId);
+		if (params?.convId) qs.set("conv_id", params.convId);
+		return deleteJSON<{ kind: string; deleted: boolean }>(
+			`/api/repro/lock?${qs.toString()}`,
+		);
+	},
+	exportReproLock: (
+		runId: string,
+		format: "json" | "html",
+		params?: { workspaceId?: string | null; convId?: string | null },
+	) => {
+		const qs = new URLSearchParams({ run_id: runId, format });
+		if (params?.workspaceId) qs.set("workspace_id", params.workspaceId);
+		if (params?.convId) qs.set("conv_id", params.convId);
+		triggerDownload(`/api/repro/export?${qs.toString()}`);
+	},
+	importReproLock: (
+		lock: unknown,
+		params?: { workspaceId?: string | null; convId?: string | null },
+	) =>
+		postJSON<{
+			kind: string;
+			lock_hash: string;
+			lock: ReproLockRow["lock"];
+			label: string;
+		}>("/api/repro/import", {
+			lock,
+			workspace_id: params?.workspaceId ?? null,
+			conv_id: params?.convId ?? null,
+		}),
+	verifyReproLock: (body: {
+		run_id?: string;
+		lock?: unknown;
+		workspace_id?: string | null;
+		conv_id?: string | null;
+		current_run_id?: string;
+		model_version?: string;
+	}) => postJSON<ReproDriftReport>("/api/repro/verify", body),
+	reproduceReproLock: (body: {
+		run_id?: string;
+		lock?: unknown;
+		workspace_id?: string | null;
+		conv_id?: string | null;
+		fresh_run_id: string;
+	}) => postJSON<ReproReproduceReport>("/api/repro/reproduce", body),
 
 	// ── U8 mediation panel (§20.4, §21.2/21.4/21.5) ──────────────────
 	/** One conv's mediation picture: server resolves the latest Run, ensures an

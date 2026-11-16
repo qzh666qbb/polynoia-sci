@@ -20,6 +20,7 @@ import { InboxView } from "./components/views/InboxView";
 import { LineageView } from "./components/views/LineageView";
 import { LiteratureView } from "./components/views/LiteratureView";
 import { QualityPanel } from "./components/views/QualityPanel";
+import { ReproView } from "./components/views/ReproView";
 import { type ConversationSummary, api } from "./lib/api";
 import { resolveMobileGate } from "./lib/connectionGate";
 import { t } from "./lib/i18n";
@@ -523,6 +524,9 @@ export function App() {
 		}
 		if (view === "lineage") {
 			return <LineageView />;
+		}
+		if (view === "repro") {
+			return <ReproView />;
 		}
 		return (
 			<main className="flex-1 grid place-items-center text-[var(--color-fg-3)]">

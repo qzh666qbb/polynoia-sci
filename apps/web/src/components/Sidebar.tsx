@@ -7,6 +7,7 @@ import {
 	ChevronRight,
 	FolderPlus,
 	GitBranch,
+	Lock,
 	MoreHorizontal,
 	PanelLeftClose,
 	PanelLeftOpen,
@@ -687,6 +688,15 @@ export function Sidebar({
 					</button>
 					<button
 						type="button"
+						onClick={() => setView("repro")}
+						title={t("repro", lang)}
+						aria-label={t("repro", lang)}
+						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
+					>
+						<Lock size={15} />
+					</button>
+					<button
+						type="button"
 						onClick={() => setView("archive")}
 						title={t("viewArchive", lang)}
 						aria-label={t("viewArchive", lang)}
@@ -894,6 +904,16 @@ export function Sidebar({
 							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
 						>
 							<GitBranch size={15} />
+						</button>
+						{/* 复现锁 — 锁定实验输入与契约, 检漂移 + 一键复现。 */}
+						<button
+							type="button"
+							onClick={() => setView("repro")}
+							title={t("repro", lang)}
+							aria-label={t("repro", lang)}
+							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
+						>
+							<Lock size={15} />
 						</button>
 						{/* Archive entry — archived conversations leave the flat list; this
               is the only Layer-1 way back to them. */}

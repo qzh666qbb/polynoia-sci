@@ -618,6 +618,110 @@ export type LineageImpact = {
 	label: string;
 };
 
+// ── Reproduction locks (ErgalicsStudio P0-2) ─────────────────────────
+// Mirrors polynoia/research/repro_lock.py. A lock freezes a recorded run's inputs
+// + contract; verify reports six-category four-state drift (version skew warn-only);
+// reproduce is an honest tolerance-compare of an already-recorded rerun, NOT
+// bit-replay. container_digest stays "unknown"; LLM metrics never gate the verdict.
+
+export type ReproDriftCategory =
+	| "data"
+	| "code"
+	| "params"
+	| "seed"
+	| "versions"
+	| "dependency";
+export type ReproDriftState = "changed" | "missing" | "added" | "incompatible";
+export type ReproSeverity = "error" | "warning" | "info";
+export type ReproToleranceMode = "cpu" | "gpu";
+
+/** The core lock dict — the integrity anchor (lock_hash) hashes exactly this. */
+export type ReproLockCore = {
+	lock_version: number;
+	run_id: string;
+	scope_id: string;
+	label: string;
+	source: string;
+	data: Record<string, string>;
+	code: Record<string, string>;
+	params: Record<string, unknown>;
+	seed: string | null;
+	versions: Record<string, string>;
+	dependency: Record<string, string>;
+	metrics: Record<string, unknown>;
+	metric_flags: Record<string, boolean>;
+	tolerance_mode: ReproToleranceMode;
+	container_digest: string;
+	created_at: string;
+};
+
+/** A persisted lock row (GET /api/repro/locks). */
+export type ReproLockRow = {
+	run_id: string;
+	scope_id: string;
+	workspace_id: string | null;
+	conv_id: string | null;
+	label: string;
+	source: string;
+	lock_hash: string;
+	lock: ReproLockCore;
+	created_at: string;
+};
+
+export type ReproDriftFinding = {
+	category: ReproDriftCategory;
+	state: ReproDriftState;
+	key: string;
+	locked: unknown;
+	current: unknown;
+	severity: ReproSeverity;
+};
+
+/** POST /api/repro/verify — six-category drift verdict. */
+export type ReproDriftReport = {
+	run_id: string;
+	findings: ReproDriftFinding[];
+	by_category: Record<string, string[]>;
+	error_count: number;
+	warning_count: number;
+	info_count: number;
+	clean: boolean;
+	label: string;
+};
+
+export type ReproMetricComparison = {
+	key: string;
+	locked: unknown;
+	fresh: unknown;
+	rel_error?: number | null;
+	tolerance?: number | null;
+	within?: boolean | null;
+	status: "match" | "drift" | "missing" | "added" | "non_deterministic";
+	non_deterministic: boolean;
+};
+
+export type ReproMetricReport = {
+	comparisons: ReproMetricComparison[];
+	tolerance: number;
+	tolerance_mode: ReproToleranceMode;
+	deterministic_total: number;
+	deterministic_matched: number;
+	llm_count: number;
+	all_deterministic_match: boolean;
+	label: string;
+};
+
+/** POST /api/repro/reproduce — drift + metric tolerance, honest verdict. */
+export type ReproReproduceReport = {
+	run_id: string;
+	fresh_run_id: string | null;
+	reproduced: boolean;
+	fresh_status: string;
+	drift: ReproDriftReport;
+	metrics: ReproMetricReport;
+	label: string;
+};
+
 // ── U8 mediation panel (§20.4, §21.2/21.4/21.5) ──────────────────────
 // Mirrors the server projections in polynoia/mediation/{inspector,guidance,
 // intervention,checkpoint}.py. 已回答 (answered) ≠ 已应用 (applied): answering a
