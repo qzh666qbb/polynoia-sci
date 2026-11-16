@@ -25,6 +25,7 @@ import type {
 	RespondCheckpointResult,
 	ScienceOutput,
 	Server,
+	SkillPackage,
 	Workspace,
 } from "./types";
 
@@ -504,21 +505,14 @@ export const api = {
 			"/api/research/workspace",
 			body,
 		),
-	/** Installed skill packages (folder per skill). */
-	listSkills: () =>
-		getJSON<
-			{
-				name: string;
-				description: string;
-				path: string;
-				builtin?: boolean;
-				origin?: string;
-				source?: string | null;
-				trusted?: boolean;
-			}[]
-		>("/api/skills"),
-	/** Install skill(s) from a git URL or local path. A source can be a single
-	 * skill OR a collection (e.g. a plugin's skills/), so it returns a LIST. */
+	/** Installed skill packages (folder per skill). Each carries a `governance`
+	 * block (SDK v1 four-level badge + Ed25519 signature status); unrated when a
+	 * skill has no manifest. `lang` localizes the badge. */
+	listSkills: (lang?: "zh" | "en") =>
+		getJSON<SkillPackage[]>(`/api/skills${lang ? `?lang=${lang}` : ""}`),
+	/** Install skill(s) from a git URL, local path, or local .zip. A source can be
+	 * a single skill OR a collection (e.g. a plugin's skills/), so it returns a
+	 * LIST. A .zip is prescanned (traversal/symlink/zip-bomb/size) before extract. */
 	installSkill: (source: string, name?: string) =>
 		postJSON<{ name: string; description: string; path: string }[]>(
 			"/api/skills",

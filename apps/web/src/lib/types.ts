@@ -751,6 +751,62 @@ export type ScienceOutput = {
 	hash: string;
 };
 
+// ── Skill SDK v1 governance (ErgalicsStudio P0-4) ──────────────────────
+// Mirrors governance/skill_manifest.py + skill_signature.py. The badge grades
+// DECLARED structure, not verified science; a signature's `trusted` is a provenance
+// display signal, never a permission grant (signature ⊥ permission). An unrated
+// skill (no manifest) has badge/signature null.
+export type SkillTier =
+	| "research"
+	| "quasi-research"
+	| "demonstration"
+	| "educational"
+	| "unrated";
+
+export type SkillBadge = {
+	tier: SkillTier;
+	label: string;
+	color: string;
+	severity_key: string;
+	hint: string;
+	downgraded: boolean;
+};
+
+export type SkillSignatureStatus =
+	| "trusted"
+	| "unknown_key"
+	| "demo_key"
+	| "unsigned"
+	| "invalid";
+
+export type SkillSignature = {
+	status: SkillSignatureStatus;
+	valid: boolean;
+	trusted: boolean;
+	needs_trust_confirmation: boolean;
+	fingerprint: string;
+	reason: string;
+};
+
+export type SkillGovernance = {
+	version: string | null;
+	tier: SkillTier;
+	badge: SkillBadge | null;
+	signature: SkillSignature | null;
+	permissions?: string[];
+};
+
+export type SkillPackage = {
+	name: string;
+	description: string;
+	path: string;
+	builtin?: boolean;
+	origin?: string;
+	source?: string | null;
+	trusted?: boolean;
+	governance?: SkillGovernance;
+};
+
 // ── U8 mediation panel (§20.4, §21.2/21.4/21.5) ──────────────────────
 // Mirrors the server projections in polynoia/mediation/{inspector,guidance,
 // intervention,checkpoint}.py. 已回答 (answered) ≠ 已应用 (applied): answering a

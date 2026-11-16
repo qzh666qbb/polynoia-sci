@@ -20,8 +20,9 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type EnabledAdapter, api } from "../lib/api";
 import { t } from "../lib/i18n";
-import type { Agent } from "../lib/types";
+import type { Agent, SkillPackage } from "../lib/types";
 import { useStore } from "../store";
+import { SkillBadge } from "./SkillBadge";
 
 const ADAPTER_LABELS: Record<string, string> = {
 	claudeCode: "Claude Code (ACP)",
@@ -109,17 +110,8 @@ export function NewContactModal({
 		editing?.color ?? pf?.color ?? COLOR_OPTIONS[0],
 	);
 	// Skills: a contact binds installed skill PACKAGES by name (placed into its
-	// sandbox at spawn). Install new ones from a git URL / local path.
-	const [installedSkills, setInstalledSkills] = useState<
-		{
-			name: string;
-			description: string;
-			builtin?: boolean;
-			origin?: string;
-			source?: string | null;
-			trusted?: boolean;
-		}[]
-	>([]);
+	// sandbox at spawn). Install new ones from a git URL / local path / .zip.
+	const [installedSkills, setInstalledSkills] = useState<SkillPackage[]>([]);
 	const [boundSkills, setBoundSkills] = useState<Set<string>>(
 		() => new Set((editing?.skills ?? []).map((s) => s.name)),
 	);
@@ -132,10 +124,10 @@ export function NewContactModal({
 	const [skillErr, setSkillErr] = useState("");
 	useEffect(() => {
 		api
-			.listSkills()
+			.listSkills(lang)
 			.then(setInstalledSkills)
 			.catch(() => {});
-	}, []);
+	}, [lang]);
 	const _skillFilter = skillQuery.trim().toLowerCase();
 	const filteredSkills = _skillFilter
 		? installedSkills.filter(
@@ -153,17 +145,14 @@ export function NewContactModal({
 		setSkillErr("");
 		try {
 			const installed = await api.installSkill(src);
-			// A source can be a collection → multiple skills. Merge them all into
-			// the list; auto-bind only when it's a single skill (a collection is
-			// the user's to pick from).
-			setInstalledSkills((arr) => {
-				const byName = new Map(arr.map((x) => [x.name, x]));
-				for (const s of installed) byName.set(s.name, s);
-				return [...byName.values()];
-			});
+			// A source can be a collection → multiple skills. Auto-bind only when
+			// it's a single skill (a collection is the user's to pick from).
 			if (installed.length === 1) {
 				setBoundSkills((b) => new Set(b).add(installed[0].name));
 			}
+			// Re-fetch so newly installed skills carry their governance badge +
+			// signature status (the install response omits governance).
+			setInstalledSkills(await api.listSkills(lang));
 			setSkillSrc("");
 			setSkillBusy("idle");
 		} catch (e) {
@@ -726,14 +715,19 @@ export function NewContactModal({
 																						<span className="text-[12.5px] font-mono text-[var(--color-fg)] truncate">
 																							{s.name}
 																						</span>
-																						{!s.builtin && s.trusted === false && (
-																							<span
-																								className="flex-shrink-0 px-1 py-px rounded text-[9.5px] border border-[var(--color-red)]/40 text-[var(--color-red)] bg-[var(--color-red-soft)]/30"
-																								title="来源不可信：信任标记仅证明来源，不证明内容安全。装配后本会话的工具审批将收紧为手动确认。"
-																							>
-																								不可信来源
-																							</span>
-																						)}
+																						{!s.builtin &&
+																							s.trusted === false && (
+																								<span
+																									className="flex-shrink-0 px-1 py-px rounded text-[9.5px] border border-[var(--color-red)]/40 text-[var(--color-red)] bg-[var(--color-red-soft)]/30"
+																									title="来源不可信：信任标记仅证明来源，不证明内容安全。装配后本会话的工具审批将收紧为手动确认。"
+																								>
+																									不可信来源
+																								</span>
+																							)}
+																						<SkillBadge
+																							governance={s.governance}
+																							lang={lang}
+																						/>
 																					</span>
 																					{s.description && (
 																						<span className="block text-[11px] text-[var(--color-fg-3)] truncate">
