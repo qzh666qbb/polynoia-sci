@@ -44,8 +44,9 @@ DELIVER = {"present"}
 RETRIEVE = {"read", "grep", "glob"}
 RECALL = {"recall"}
 LITERATURE = {"search_literature", "verify_citations", "search_papers"}
-# Read-only metric-contract validation rides every builder tier (incl. workers).
-METRICS = {"check_metrics"}
+# Read-only experiment validation (metric contract + data quality) rides every
+# builder tier (incl. workers).
+METRICS = {"check_metrics", "check_data_quality"}
 # Read-only benchmark-task catalog — selection advice for everyone.
 BENCH = {"search_benchmarks"}
 # submit_ballot casts a review-panel verdict → a worker hand-off like report.
@@ -279,6 +280,17 @@ def test_generalist_exact_set():
         | TEMPLATES_READ | TEMPLATES_WRITE | STAGE
     )
     assert _names("generalist") == expected
+
+
+def test_check_data_quality_is_read_only_all_tiers():
+    """check_data_quality (ErgalicsStudio P0-5) is read-only data validation, the
+    sibling of check_metrics: every structural role that can run an experiment
+    must be able to quality-check its raw data. It mutates nothing, so it rides
+    all three tiers — pin the holder set so a future refactor cannot quietly
+    restrict it to coordinators (or, worse, leak it into a write bucket)."""
+    holders = {role for role in ROLE_TOOLS if "check_data_quality" in ROLE_TOOLS[role]}
+    assert holders == {"orchestrator", "generalist", "group_member"}
+    assert "check_data_quality" not in DANGEROUS
 
 
 # ── (7) Cross-tier containment: only the orchestrator orchestrates ───────────

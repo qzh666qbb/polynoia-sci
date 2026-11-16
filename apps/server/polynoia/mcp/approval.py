@@ -43,6 +43,13 @@ def preflight(ctx: ToolContext, name: str, args: dict[str, Any]) -> None:
                 if not isinstance(value, str) or not value:
                     raise ApprovalDeniedError(f"{key} must be a non-empty file path")
                 ctx._resolve_read(value)
+    elif name == "check_data_quality":
+        for key in ("data_path", "expectations_path"):
+            value = args.get(key)
+            if value is not None:
+                if not isinstance(value, str) or not value:
+                    raise ApprovalDeniedError(f"{key} must be a non-empty file path")
+                ctx._resolve_read(value)
     elif name in {"bash", "run_background"}:
         command = args.get("command")
         if not isinstance(command, str) or not command.strip():

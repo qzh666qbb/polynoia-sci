@@ -375,6 +375,11 @@ async def test_missing_user_resources_and_approval_ids_return_404(approval_api):
         "read_only", "approved", "approved", id="check_metrics",
     ),
     pytest.param(
+        "check_data_quality",
+        {"data_path": "uploads/data.csv", "expectations": {"columns": [{"column": "x", "required": True}]}},
+        "read_only", "approved", "approved", id="check_data_quality",
+    ),
+    pytest.param(
         "search_benchmarks",
         {"query": "text classification", "max_hours": 2},
         "read_only", "approved", "approved", id="search_benchmarks",
@@ -417,6 +422,7 @@ async def test_three_mode_matrix_through_prepare_wait_consume(
 @pytest.mark.parametrize("tool,args,reason", [
     ("read", {"path": ".env.local"}, "sensitive_path"),
     ("check_metrics", {"contract_path": ".env.local", "metrics": {"accuracy": 0.9}}, "sensitive_path"),
+    ("check_data_quality", {"data_path": ".env.local"}, "sensitive_path"),
     (
         "check_metrics",
         {"contract_path": "contract.json", "metrics_path": "secrets/id_rsa"},

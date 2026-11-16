@@ -23,7 +23,15 @@ description: 实验数据处理流水线：数据体检、统计口径契约、�
 - 异常值与重复行（列出候选，不直接删）；
 - 分组变量的水平数与样本量。
 
-**产物**：体检报告（markdown）。**验收**：用户能据此判断数据是否可用、口径是否需要调整。
+**机器可判定体检（check_data_quality，只读）**：人工体检之外，调 `check_data_quality` 把数据质量变成结构化证据，不靠 eyeball。传 `data_path`（workspace 内 `.csv`/`.json` 行记录文件）或 `rows`（内联行对象）；`expectations`（或 `expectations_path`）声明列规则——`required`/`kind`(number|integer|string|boolean)/`unique`/`minimum`/`maximum`/`allowed`/`pattern`/`severity`，外加复合 `unique_keys`。不传 expectations = 仅画像。返回三块：
+
+- **quality**：每条规则一个 issue，带 `row_indices`（**上限 50 防报告膨胀**）+ 真实 `row_count`（受影响行数，永不截断）；`ok` 仅当无 error/fatal 行。
+- **profile**：单遍画像——推断列型、缺失数、精确去重基数、有限数值 min/max/mean、**IQR 离群候选**（启发式，`iqr_outliers_heuristic=true`，是候选不是定论）。
+- **split**：**dead-letter 隔离**——只有 error/fatal 级行证据才进 `rejected`，warning/info 行留在 `accepted`（「99.9% 好行不被坏行阻断」）。用 `accepted` 继续分析，`rejected` 行落 dead-letter 台账（index + 原因），**不静默丢弃**。
+
+口径与红线：expectations 的阈值/severity 在阶段 2 契约里冻结后再跑；**离群候选 ≠ 自动剔除**——剔除必须按事先声明的规则执行并写进报告（见红线），工具只判定不删改数据。CSV 数值列按 pandas 风格保守推断类型；**带前导零的标识符列声明 `kind=string`** 保留原文（字符串列跳过数值强转）。Excel 先用宿主 pandas 导出 `df.to_json(orient="records")` 成 typed JSON 再喂本端点。
+
+**产物**：体检报告（markdown）+ `check_data_quality` 结构化输出（quality/profile/split）。**验收**：用户能据此判断数据是否可用、口径是否需要调整。
 
 ### 阶段 2 · 确认口径
 与用户确认：分析目标（比较/相关/预测）、分组与对照、显著性水平（默认 α=0.05）、异常值处理规则、缺失值策略。确认后 `remember`（kind=contract）。

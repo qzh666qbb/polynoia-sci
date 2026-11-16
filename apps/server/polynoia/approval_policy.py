@@ -27,7 +27,7 @@ _COLLABORATION = {
     "report", "ask_user", "request_project_access", "present", "search_literature",
     "set_stage", "vote", "submit_ballot",
 }
-_READ_TOOLS = {"read", "grep", "glob", "wait", "check_metrics", "search_benchmarks"}
+_READ_TOOLS = {"read", "grep", "glob", "wait", "check_metrics", "check_data_quality", "search_benchmarks"}
 _SENSITIVE_NAMES = {
     ".git", ".polynoia", ".ssh", ".aws", ".config", ".claude", ".codex",
     ".opencode", "credentials.json", "id_rsa", "id_ed25519", "AGENTS.md", "CLAUDE.md",
@@ -142,6 +142,8 @@ def _classify_mode(mode: str, tool: str, arguments: dict[str, Any]) -> ApprovalD
     path_args = [arguments.get("path", "")]
     if tool == "check_metrics":
         path_args += [arguments.get("contract_path", ""), arguments.get("metrics_path", "")]
+    if tool == "check_data_quality":
+        path_args += [arguments.get("data_path", ""), arguments.get("expectations_path", "")]
     if tool == "search_benchmarks":
         path_args += [arguments.get("verify_path", "")]
     if any(isinstance(p, str) and sensitive_path(p) for p in path_args):
@@ -207,8 +209,9 @@ _DESTRUCTIVE_BUCKETS = frozenset(
 _READ_ONLY_TOOLS = frozenset(
     {
         "read", "grep", "glob", "wait", "recall", "check_metrics",
-        "search_benchmarks", "search_literature", "verify_citations",
-        "search_papers", "get_budget", "search_templates", "get_template",
+        "check_data_quality", "search_benchmarks", "search_literature",
+        "verify_citations", "search_papers", "get_budget", "search_templates",
+        "get_template",
     }
 )
 

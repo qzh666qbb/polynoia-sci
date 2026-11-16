@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import csv
 import difflib
 import fnmatch
 import json as _json
@@ -2100,6 +2101,167 @@ class _CheckMetricsTool(_ToolBase):
         return {"kind": "metric_check", **verdict}
 
 
+def _coerce_csv_cell(s: Any, *, numeric: bool = True) -> Any:
+    """Conservative CSV typing (mirrors pandas default inference): blank → None,
+    strict integer/float token → number, everything else stays a string. Numeric
+    coercion is SKIPPED for columns declared kind=string, so identifier columns
+    keep leading zeros / exact text instead of being silently turned into ints."""
+    if s is None:
+        return None
+    if not isinstance(s, str):
+        return s
+    t = s.strip()
+    if not t:
+        return None
+    if numeric:
+        if re.fullmatch(r"[+-]?\d+", t):
+            return int(t)
+        if re.fullmatch(r"[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?", t):
+            return float(t)
+    return s
+
+
+class _CheckDataQualityTool(_ToolBase):
+    name = "check_data_quality"
+    is_concurrent_safe = True  # read-only validation + profiling of a data surface
+    description = (
+        "Run the data-quality engine (GIGO defense) on a tabular data file BEFORE "
+        "analysis: declarative expectations + single-pass profiling + dead-letter "
+        "row isolation. data_path points at a .csv or .json (list of row objects) "
+        "file in the workspace; or pass rows inline. expectations (object) or "
+        "expectations_path (JSON file) declare per-column rules "
+        "(required/kind/unique/minimum/maximum/allowed/pattern/severity) and "
+        "composite unique_keys; omit them for a profile-only pass. Returns a "
+        "quality report (issues with CAPPED row_indices but truthful row_count), "
+        "a column profile (inferred kind + IQR outlier CANDIDATES — heuristic, not "
+        "a deletion rule), and a split summary (rows quarantined ONLY on error "
+        "evidence; warning rows stay accepted). This never edits or deletes data "
+        "— outlier removal is a declared-contract human decision, not automatic."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "data_path": {
+                "type": "string",
+                "description": "Workspace path to a .csv or .json (list of row objects) data file.",
+            },
+            "rows": {
+                "type": "array",
+                "description": "Inline list of row objects. Alternative to data_path.",
+                "items": {"type": "object"},
+            },
+            "expectations": {
+                "type": "object",
+                "description": "Inline {columns: [...], unique_keys: [[...]]} expectations.",
+            },
+            "expectations_path": {
+                "type": "string",
+                "description": "Workspace path to a JSON expectations file. Alternative to expectations.",
+            },
+        },
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research.data_quality import (
+            ROW_INDEX_CAP,
+            TableExpectations,
+            evaluate_quality,
+            expectations_from_dict,
+            profile,
+            split_rows,
+        )
+
+        data_path = args.get("data_path")
+        inline_rows = args.get("rows")
+        if (data_path is None) == (inline_rows is None):
+            return {"kind": "error", "error": "provide exactly one of data_path / rows"}
+
+        def _load_text(raw_path: str) -> tuple[str, str | None]:
+            path = ctx._resolve_read(raw_path)
+            if not path.is_file():
+                return "", f"file not found: {raw_path}"
+            if path.stat().st_size > 5_000_000:
+                return "", f"file too large (>5MB): {raw_path}"
+            try:
+                return path.read_text(encoding="utf-8"), None
+            except (OSError, UnicodeDecodeError) as exc:
+                return "", f"cannot read {raw_path}: {exc}"
+
+        inline_exp = args.get("expectations")
+        exp_path = args.get("expectations_path")
+        if inline_exp is not None and exp_path is not None:
+            return {"kind": "error", "error": "provide only one of expectations / expectations_path"}
+        if exp_path is not None:
+            if not isinstance(exp_path, str) or not exp_path.strip():
+                return {"kind": "error", "error": "expectations_path must be a non-empty string"}
+            text, err = _load_text(exp_path)
+            if err:
+                return {"kind": "error", "error": err}
+            try:
+                inline_exp = _json.loads(text)
+            except ValueError as exc:
+                return {"kind": "error", "error": f"invalid JSON in {exp_path}: {exc}"}
+        if inline_exp is None:
+            expectations = TableExpectations()
+        else:
+            parsed = expectations_from_dict(inline_exp)
+            if parsed.is_err:
+                return {
+                    "kind": "error",
+                    "error": parsed.error.message,
+                    "code": parsed.error.code.value,
+                }
+            expectations = parsed.unwrap()
+        # Columns declared kind=string keep their raw CSV text (no numeric
+        # coercion), so leading-zero identifiers survive instead of becoming ints.
+        string_cols = {c.column for c in expectations.columns if c.kind == "string"}
+
+        rows: Any
+        if data_path is not None:
+            if not isinstance(data_path, str) or not data_path.strip():
+                return {"kind": "error", "error": "data_path must be a non-empty string"}
+            text, err = _load_text(data_path)
+            if err:
+                return {"kind": "error", "error": err}
+            lower = data_path.lower()
+            if lower.endswith(".csv"):
+                rows = [
+                    {k: _coerce_csv_cell(v, numeric=k not in string_cols) for k, v in rec.items()}
+                    for rec in csv.DictReader(text.splitlines())
+                ]
+            elif lower.endswith(".json"):
+                try:
+                    rows = _json.loads(text)
+                except ValueError as exc:
+                    return {"kind": "error", "error": f"invalid JSON in {data_path}: {exc}"}
+            else:
+                return {"kind": "error", "error": "data_path must end in .csv or .json"}
+        else:
+            rows = inline_rows
+        if not isinstance(rows, list):
+            return {"kind": "error", "error": "data must be a list of row objects"}
+        for i, r in enumerate(rows):
+            if not isinstance(r, dict):
+                return {"kind": "error", "error": f"row[{i}] must be an object"}
+
+        report = evaluate_quality(rows, expectations)
+        prof = profile(rows)
+        split = split_rows(rows, expectations)
+        return {
+            "kind": "data_quality",
+            "row_count": prof.row_count,
+            "ok": report.ok,
+            "quality": report.to_dict(),
+            "profile": prof.to_dict(),
+            "split": {
+                "accepted_count": split.accepted_count,
+                "rejected_count": split.rejected_count,
+                "rejected_sample": [r.to_dict() for r in split.rejected[:ROW_INDEX_CAP]],
+                "rejected_sample_capped": split.rejected_count > ROW_INDEX_CAP,
+            },
+        }
+
+
 class _SearchBenchmarksTool(_ToolBase):
     name = "search_benchmarks"
     is_concurrent_safe = True  # read-only catalog scan + device-fit advice
@@ -3392,6 +3554,7 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _RememberTool,
         _RecallTool,
         _CheckMetricsTool,
+        _CheckDataQualityTool,
         _SearchBenchmarksTool,
         _SearchLiteratureTool,
         _VerifyCitationsTool,
@@ -3425,9 +3588,10 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
 _RETRIEVE = {"read", "grep", "glob"}  # look at the sandbox — everyone
 _RECALL = {"recall"}  # READ shared memory — everyone
 _LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ paper library + verify refs + external search — everyone
-# READ-ONLY metric-contract validation — everyone who can run an experiment
-# must be able to check its submission against the frozen baseline contract.
-_METRICS = {"check_metrics"}
+# READ-ONLY experiment validation — everyone who can run an experiment must be
+# able to check its submission against the frozen baseline contract (check_metrics)
+# and its raw data against declarative quality expectations (check_data_quality).
+_METRICS = {"check_metrics", "check_data_quality"}
 # READ-ONLY benchmark-task catalog — task selection advice is open to everyone
 # who can design/run an experiment (picking a task is still a human decision).
 _BENCH = {"search_benchmarks"}
