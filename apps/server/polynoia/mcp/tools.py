@@ -33,7 +33,7 @@ from mcp.types import Tool, ToolAnnotations
 
 from polynoia.approval_policy import sensitive_path
 from polynoia.research.ai_disclosure import SIDECAR_NAME, build_disclosure, render_sidecar
-from polynoia.sandbox import Sandbox
+from polynoia.sandbox import PYTHON_INJECTION_VARS, Sandbox
 
 log = logging.getLogger(__name__)
 
@@ -626,6 +626,10 @@ def _bash_safety_block(cmd: str) -> str | None:
     return None
 
 
+# PYTHON* injection surfaces are the canonical PYTHON_INJECTION_VARS set shared
+# with sandbox.env_for_agent (CogitoAgent P1-1) — one source of truth, no fork.
+
+
 def _tool_child_env() -> dict[str, str]:
     """Environment for model-controlled shell children.
 
@@ -633,13 +637,31 @@ def _tool_child_env() -> dict[str, str]:
     capability, API address, conversation/agent identity and workspace
     internals), never arbitrary project commands. Strip the whole namespace so
     shell/git hooks cannot inherit the control-plane coordinates by accident.
+
+    PYTHON* hardening (CogitoAgent P1-1): the MCP config injects
+    ``PYTHONPATH=<server pkg root>`` for the MCP server's OWN imports; that
+    control-plane coordinate must not leak into model-controlled Python scripts.
+    Strip the canonical injection surfaces (PYTHONPATH/PYTHONHOME/PYTHONSTARTUP/
+    PYTHONRC/VIRTUAL_ENV) and pin ``PYTHONNOUSERSITE=1`` (isolate from the host
+    user's site-packages) + ``PYTHONHASHSEED=0`` (deterministic scientific
+    scripts). The agent's own project venv is resolved locally by uv
+    (UV_PROJECT_ENVIRONMENT), so dropping an inherited VIRTUAL_ENV activation
+    does not break ``uv run``.
+
+    Boundary: this covers only the platform's DIRECT spawn layer. Processes the
+    host CLI re-spawns internally are beyond platform control; no scientificMode
+    relaxation switch is introduced. PATH is intentionally NOT truncated (the
+    agent toolchain — uv/node/git — must stay reachable) and there is no
+    temp-script-write path here, so the borrowed O_EXCL guard does not apply.
     """
 
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("POLYNOIA_")
+        if not key.startswith("POLYNOIA_") and key not in PYTHON_INJECTION_VARS
     }
+    env["PYTHONNOUSERSITE"] = "1"
+    env["PYTHONHASHSEED"] = "0"
     return env
 
 

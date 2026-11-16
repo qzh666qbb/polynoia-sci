@@ -119,6 +119,18 @@ def _is_settings_auth_key(key: str) -> bool:
     return key in _LLM_ENDPOINT_ENV_EXACT or key.startswith(_SETTINGS_ENV_PREFIXES)
 
 
+# Canonical Python injection surfaces (CogitoAgent P1-1). Single source of truth
+# shared by BOTH env chokepoints — env_for_agent (host CLI, strips these from
+# caller ``extra``) and mcp.tools._tool_child_env (model-controlled shell
+# children, strips these from the inherited MCP env). PYTHONPATH is platform-
+# injected for the MCP server's OWN imports; PYTHONHOME/PYTHONSTARTUP/PYTHONRC/
+# VIRTUAL_ENV are classic host-inheritance vectors. Keep this list aligned with
+# the borrowed secureEnv checklist; do NOT fork a second copy per chokepoint.
+PYTHON_INJECTION_VARS = frozenset(
+    {"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONRC", "VIRTUAL_ENV"}
+)
+
+
 def _claude_settings_env() -> dict[str, str]:
     """Return the ``env`` block from the host's ``~/.claude/settings.json``.
 
@@ -2379,7 +2391,14 @@ class Sandbox:
                 if v is not None:
                     env[k] = v
         if extra:
-            env.update(extra)
+            # Defensive PYTHON* strip (CogitoAgent P1-1): the base env is
+            # whitelist-constructed and settings.json is auth-only, so ``extra``
+            # is the sole residual path by which a caller could inject host
+            # PYTHON* into the host CLI env. Drop the injection surfaces; every
+            # other key (PATH / ANTHROPIC_* / proxies / IS_SANDBOX) still wins.
+            env.update(
+                {k: v for k, v in extra.items() if k not in PYTHON_INJECTION_VARS}
+            )
         return env
 
     # ── Shared conversation timeline ──────────────────────────────

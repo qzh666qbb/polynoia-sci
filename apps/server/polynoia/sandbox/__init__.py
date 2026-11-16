@@ -1,5 +1,6 @@
 """Per-conversation sandbox module."""
 from polynoia.sandbox._core import (
+    PYTHON_INJECTION_VARS,
     Sandbox,
     agent_subprocess_path,
     integration_branch_for,
@@ -10,6 +11,7 @@ from polynoia.sandbox._core import (
 
 __all__ = [
     "Sandbox",
+    "PYTHON_INJECTION_VARS",
     "workspace_merge_lock",
     "register_workspace_location",
     "workspace_root_for",
