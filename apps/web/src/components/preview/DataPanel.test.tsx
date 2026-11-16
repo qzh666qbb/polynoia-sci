@@ -11,13 +11,16 @@ import {
 	ContractStatusCard,
 	DataPanelEmptyState,
 	EtlCard,
+	FigureCheckCard,
 	SchemaCard,
 	UploadHealthCard,
 } from "./DataPanel";
 import {
 	isEtlFile,
+	isFigureCheckFile,
 	isSchemaFile,
 	parseEtlArtifact,
+	parseFigureCheckArtifact,
 	parseMetricContract,
 	parseSchemaArtifact,
 	parseSheetRows,
@@ -743,5 +746,331 @@ describe("DataPanel · ETL card (renderToStaticMarkup)", () => {
 		expect(html).toContain("解析失败");
 		expect(html).not.toContain("忠实起点");
 		expect(html).not.toContain("data-etl-status");
+	});
+});
+
+describe("dataPanelUtils · figure-check artifact parsing (pure)", () => {
+	const clean = {
+		kind: "figure_check",
+		meta: { format: "pdf", run_id: "R-007", color_mode: "rgb" },
+		check: {
+			template: "ieee",
+			ok: true,
+			error_count: 0,
+			warning_count: 1,
+			info_count: 1,
+			unknown_count: 1,
+			issues: [
+				{
+					group: "image",
+					code: "width_off_column",
+					severity: "warning",
+					message: "width 95mm off single column 88.9mm",
+					fix_key: "set_width_mm",
+					locator: "figure.figsize",
+				},
+				{
+					group: "text",
+					code: "min_font_unknown",
+					severity: "info",
+					message: "min font not provided",
+					fix_key: "provide_min_font_pt",
+					locator: "meta.min_font_pt",
+				},
+			],
+		},
+		caption: "Figure 1. Mean ± SD (3 ± 0.5); n = 12.",
+		template_code: "import matplotlib\nmatplotlib.use('Agg')",
+	};
+
+	it("unwraps the check_figure artifact and keeps counts/issues/caption/meta", () => {
+		const s = parseFigureCheckArtifact(JSON.stringify(clean));
+		expect(s.ok).toBe(true);
+		expect(s.checkOk).toBe(true);
+		expect(s.errorCount).toBe(0);
+		expect(s.warningCount).toBe(1);
+		expect(s.infoCount).toBe(1);
+		expect(s.unknownCount).toBe(1);
+		expect(s.template).toBe("ieee");
+		expect(s.format).toBe("pdf");
+		expect(s.runId).toBe("R-007");
+		expect(s.caption).toContain("Mean ± SD");
+		expect(s.hasTemplateCode).toBe(true);
+		expect(s.issues).toHaveLength(2);
+		expect(s.issues[0].fixKey).toBe("set_width_mm");
+		expect(s.issues[0].locator).toBe("figure.figsize");
+		expect(s.issues[1].code).toBe("min_font_unknown");
+		expect(s.issues[1].severity).toBe("info");
+	});
+
+	it("accepts a bare check report without the kind wrapper", () => {
+		const s = parseFigureCheckArtifact(JSON.stringify(clean.check));
+		expect(s.ok).toBe(true);
+		expect(s.issues).toHaveLength(2);
+		expect(s.hasTemplateCode).toBe(false);
+		expect(s.caption).toBeNull();
+		expect(s.format).toBeNull();
+	});
+
+	it("an error-grade defect flips checkOk=false but the artifact still parses", () => {
+		const defective = {
+			...clean,
+			check: {
+				...clean.check,
+				ok: false,
+				error_count: 2,
+				issues: [
+					{
+						group: "image",
+						code: "dpi_below_minimum",
+						severity: "error",
+						message: "dpi 72 < 300",
+						fix_key: "raise_dpi",
+						locator: "meta.dpi",
+					},
+					{
+						group: "text",
+						code: "fonts_not_embedded",
+						severity: "error",
+						message: "fonts not embedded",
+						fix_key: "embed_fonts",
+						locator: "pdf.fonttype",
+					},
+				],
+			},
+		};
+		const s = parseFigureCheckArtifact(JSON.stringify(defective));
+		expect(s.ok).toBe(true);
+		expect(s.checkOk).toBe(false);
+		expect(s.errorCount).toBe(2);
+		expect(s.issues[0].severity).toBe("error");
+		expect(s.issues[1].code).toBe("fonts_not_embedded");
+	});
+
+	it("all-unknown metadata stays info-grade and ok=true — never a fabricated pass", () => {
+		const unknownOnly = {
+			kind: "figure_check",
+			meta: {},
+			check: {
+				template: null,
+				ok: true,
+				error_count: 0,
+				warning_count: 0,
+				info_count: 3,
+				unknown_count: 3,
+				issues: [
+					{
+						group: "image",
+						code: "format_unknown",
+						severity: "info",
+						message: "format not provided",
+						fix_key: "provide_format",
+						locator: "meta.format",
+					},
+					{
+						group: "image",
+						code: "dpi_unknown",
+						severity: "info",
+						message: "dpi not provided",
+						fix_key: "provide_dpi",
+						locator: "meta.dpi",
+					},
+					{
+						group: "text",
+						code: "min_font_unknown",
+						severity: "info",
+						message: "font not provided",
+						fix_key: "provide_font",
+						locator: "meta.min_font_pt",
+					},
+				],
+			},
+			caption: null,
+		};
+		const s = parseFigureCheckArtifact(JSON.stringify(unknownOnly));
+		expect(s.checkOk).toBe(true);
+		expect(s.unknownCount).toBe(3);
+		expect(s.infoCount).toBe(3);
+		expect(s.template).toBeNull();
+		expect(s.issues.every((i) => i.severity === "info")).toBe(true);
+	});
+
+	it("invalid JSON is an explicit error, never a fabricated checklist", () => {
+		const s = parseFigureCheckArtifact("{not json");
+		expect(s.ok).toBe(false);
+		expect(s.error).toBeTruthy();
+		expect(s.issues).toEqual([]);
+	});
+
+	it("non-object JSON is rejected", () => {
+		expect(parseFigureCheckArtifact("[1,2]").ok).toBe(false);
+	});
+
+	it("a report without an issues list is rejected honestly", () => {
+		const s = parseFigureCheckArtifact(
+			JSON.stringify({ kind: "figure_check", meta: { format: "png" } }),
+		);
+		expect(s.ok).toBe(false);
+		expect(s.error).toContain("issues");
+	});
+
+	it("isFigureCheckFile matches precheck artifacts, not other analysis JSON", () => {
+		expect(isFigureCheckFile("figure-check.json")).toBe(true);
+		expect(isFigureCheckFile("figure-check-fig1.json")).toBe(true);
+		expect(isFigureCheckFile("fig.figure-check.json")).toBe(true);
+		expect(isFigureCheckFile("schema.json")).toBe(false);
+		expect(isFigureCheckFile("etl.json")).toBe(false);
+		expect(isFigureCheckFile("figure-check.csv")).toBe(false);
+	});
+});
+
+describe("DataPanel · figure-check card (renderToStaticMarkup)", () => {
+	const card = (raw: string) => ({
+		path: "analysis/figure-check.json",
+		name: "figure-check.json",
+		summary: parseFigureCheckArtifact(raw),
+	});
+	const clean = JSON.stringify({
+		kind: "figure_check",
+		meta: { format: "pdf", run_id: "R-007" },
+		check: {
+			template: "ieee",
+			ok: true,
+			error_count: 0,
+			warning_count: 1,
+			info_count: 0,
+			unknown_count: 0,
+			issues: [
+				{
+					group: "image",
+					code: "width_off_column",
+					severity: "warning",
+					message: "width 95mm off single column 88.9mm",
+					fix_key: "set_width_mm",
+					locator: "figure.figsize",
+				},
+			],
+		},
+		caption: "Figure 1. Mean ± SD (3 ± 0.5); n = 12.",
+		template_code: "import matplotlib",
+	});
+
+	it("renders the honest notice + pass badge + four groups + caption + code chip", () => {
+		const html = renderToStaticMarkup(
+			<FigureCheckCard card={card(clean)} lang="zh" />,
+		);
+		expect(html).toContain("data-figure-check-card");
+		expect(html).toContain("data-figure-check-status");
+		expect(html).toContain("机器可判定");
+		expect(html).toContain("绝不伪造为通过");
+		expect(html).toContain("预检通过");
+		expect(html).toContain("--color-green");
+		expect(html).toContain("图像");
+		expect(html).toContain("标注");
+		expect(html).toContain("文字");
+		expect(html).toContain("溯源");
+		expect(html).toContain("data-figure-check-group");
+		expect(html).toContain("data-figure-check-issue");
+		expect(html).toContain("width_off_column");
+		expect(html).toContain("修复");
+		expect(html).toContain("set_width_mm");
+		expect(html).toContain("图注");
+		expect(html).toContain("含模板代码");
+		expect(html).toContain("ieee");
+		expect(html).toContain("R-007");
+	});
+
+	it("an error-grade defect reads red with the defect count, never a pass", () => {
+		const defective = JSON.stringify({
+			kind: "figure_check",
+			meta: { format: "png" },
+			check: {
+				template: "generic",
+				ok: false,
+				error_count: 2,
+				warning_count: 0,
+				info_count: 0,
+				unknown_count: 0,
+				issues: [
+					{
+						group: "image",
+						code: "dpi_below_minimum",
+						severity: "error",
+						message: "dpi 72 < 300",
+						fix_key: "raise_dpi",
+						locator: "meta.dpi",
+					},
+					{
+						group: "text",
+						code: "fonts_not_embedded",
+						severity: "error",
+						message: "fonts not embedded",
+						fix_key: "embed_fonts",
+						locator: "pdf.fonttype",
+					},
+				],
+			},
+			caption: null,
+		});
+		const html = renderToStaticMarkup(
+			<FigureCheckCard card={card(defective)} lang="zh" />,
+		);
+		expect(html).toContain("项硬伤");
+		expect(html).toContain("--color-red");
+		expect(html).toContain("dpi_below_minimum");
+		expect(html).toContain("fonts_not_embedded");
+		expect(html).not.toContain("预检通过");
+	});
+
+	it("unknown info issues show the unknown count and clear lines for empty groups", () => {
+		const unknownOnly = JSON.stringify({
+			kind: "figure_check",
+			meta: {},
+			check: {
+				template: null,
+				ok: true,
+				error_count: 0,
+				warning_count: 0,
+				info_count: 1,
+				unknown_count: 1,
+				issues: [
+					{
+						group: "image",
+						code: "dpi_unknown",
+						severity: "info",
+						message: "dpi not provided",
+						fix_key: "provide_dpi",
+						locator: "meta.dpi",
+					},
+				],
+			},
+			caption: null,
+		});
+		const html = renderToStaticMarkup(
+			<FigureCheckCard card={card(unknownOnly)} lang="zh" />,
+		);
+		expect(html).toContain("未知");
+		expect(html).toContain("dpi_unknown");
+		expect(html).toContain("无问题");
+		expect(html).toContain("预检通过");
+	});
+
+	it("invalid artifact shows the parse error, never the notice or a status", () => {
+		const html = renderToStaticMarkup(
+			<FigureCheckCard card={card("oops")} lang="zh" />,
+		);
+		expect(html).toContain("解析失败");
+		expect(html).not.toContain("机器可判定");
+		expect(html).not.toContain("data-figure-check-status");
+	});
+
+	it("en card is localized", () => {
+		const html = renderToStaticMarkup(
+			<FigureCheckCard card={card(clean)} lang="en" />,
+		);
+		expect(html).toContain("Precheck passed");
+		expect(html).toContain("Image");
+		expect(html).toContain("Provenance");
+		expect(html).toContain("template code included");
 	});
 });

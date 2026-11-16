@@ -2013,6 +2013,30 @@ const STR = {
 	dataPanelEtlParams: { zh: "参数", en: "params" },
 	dataPanelEtlCode: { zh: "导出代码", en: "Exported code" },
 	dataPanelEtlTruncated: { zh: "预览已截断", en: "preview truncated" },
+	dataPanelFigureCheck: { zh: "图表预检", en: "Figure precheck" },
+	dataPanelNoFigureCheck: {
+		zh: "analysis/ 下暂无图表预检产物（check_figure）。",
+		en: "No figure-precheck artifact under analysis/ yet (check_figure output).",
+	},
+	dataPanelFigureCheckNotice: {
+		zh: "只对给定元数据机器可判定：缺失字段标「未知」（提示级），绝不伪造为通过；「通过」仅表示无错误级硬伤，警告/提示是建议、不阻断交付；期刊栏宽/阈值是建议起点，须核对 venue 当前指南。只读，不改图。",
+		en: "Machine-decidable only over the given metadata: an absent field is marked unknown (info), never fabricated as a pass; passed means no error-grade defect — warnings/info advise and never gate delivery; journal widths/thresholds are advisory starting points, confirm against the venue's current guidelines. Read-only — never edits the figure.",
+	},
+	dataPanelFigureCheckPass: { zh: "预检通过", en: "Precheck passed" },
+	dataPanelFigureCheckDefects: { zh: "项硬伤", en: "defects" },
+	dataPanelFigureCheckUnknown: { zh: "未知", en: "unknown" },
+	dataPanelFigureCheckTemplate: { zh: "模板", en: "template" },
+	dataPanelFigureCheckGroupImage: { zh: "图像", en: "Image" },
+	dataPanelFigureCheckGroupAnnotation: { zh: "标注", en: "Annotation" },
+	dataPanelFigureCheckGroupText: { zh: "文字", en: "Text" },
+	dataPanelFigureCheckGroupMetadata: { zh: "溯源", en: "Provenance" },
+	dataPanelFigureCheckGroupClear: { zh: "无问题", en: "clear" },
+	dataPanelFigureCheckFix: { zh: "修复", en: "fix" },
+	dataPanelFigureCheckCaption: { zh: "图注", en: "Caption" },
+	dataPanelFigureCheckHasCode: {
+		zh: "含模板代码",
+		en: "template code included",
+	},
 } as const;
 
 export type TKey = keyof typeof STR;

@@ -10,8 +10,10 @@
  *   4. 数据整理   analysis/*etl*.json → run_etl step chain + rows/ms trace +
  *      pandas/R/SQL export (faithful starting point, not bit-level repro)
  *   5. 图表廊     analysis/figures/* → thumbnail grid (blob endpoint URLs)
- *   6. 运行台账   runs/ledger.csv → read-only table
- *   7. 报告入口   analyze.py / results.csv / R-*.md / 对齐表 / root *.md →
+ *   6. 图表预检   analysis/*figure-check*.json → check_figure four-group
+ *      submission checklist (fix_key/locator, unknown≠pass, advises never gates)
+ *   7. 运行台账   runs/ledger.csv → read-only table
+ *   8. 报告入口   analyze.py / results.csv / R-*.md / 对齐表 / root *.md →
  *      openCenterFile (existing preview route)
  * Every section shows an honest empty state when its source is absent — never
  * fabricated data. Refreshes on store.workspaceFilesTick.
@@ -26,14 +28,17 @@ import {
 	type ColumnKind,
 	type ContractSummary,
 	type EtlSummary,
+	type FigureCheckSummary,
 	type SchemaSummary,
 	type SheetSummary,
 	isEtlFile,
+	isFigureCheckFile,
 	isFigureFile,
 	isRunReport,
 	isSchemaFile,
 	isSheetFile,
 	parseEtlArtifact,
+	parseFigureCheckArtifact,
 	parseMetricContract,
 	parseSchemaArtifact,
 	parseSheetRows,
@@ -56,6 +61,11 @@ type UploadCard = {
 type ContractCard = { path: string; summary: ContractSummary };
 type SchemaCard = { path: string; name: string; summary: SchemaSummary };
 type EtlCard = { path: string; name: string; summary: EtlSummary };
+type FigureCheckCard = {
+	path: string;
+	name: string;
+	summary: FigureCheckSummary;
+};
 type FigureItem = { path: string; name: string };
 type LedgerTable = { header: string[]; rows: string[][] };
 
@@ -64,6 +74,7 @@ export type PanelData = {
 	contracts: ContractCard[];
 	schemas: SchemaCard[];
 	etls: EtlCard[];
+	figureChecks: FigureCheckCard[];
 	figures: FigureItem[];
 	ledger: LedgerTable | null;
 	ledgerError: string | null;
@@ -79,7 +90,7 @@ function figureUrl(workspaceId: string, path: string): string {
 	);
 }
 
-/** Fetch all seven sections. Directory listings are single-level (backend
+/** Fetch all eight sections. Directory listings are single-level (backend
  * contract); a 404 dir means "not produced yet" → honest empty, not an error. */
 async function fetchPanelData(workspaceId: string): Promise<PanelData> {
 	const listDir = async (path: string): Promise<DirEntry[]> => {
@@ -210,6 +221,42 @@ async function fetchPanelData(workspaceId: string): Promise<PanelData> {
 			}),
 	);
 
+	const figureCheckCards: FigureCheckCard[] = await Promise.all(
+		files(analysis)
+			.filter((e) => isFigureCheckFile(e.name))
+			.map(async (e) => {
+				const path = `analysis/${e.name}`;
+				try {
+					const { content } = await api.workspaceFileRead(workspaceId, path);
+					return {
+						path,
+						name: e.name,
+						summary: parseFigureCheckArtifact(content),
+					};
+				} catch (readErr) {
+					return {
+						path,
+						name: e.name,
+						summary: {
+							ok: false,
+							error: String(readErr),
+							template: null,
+							checkOk: false,
+							errorCount: 0,
+							warningCount: 0,
+							infoCount: 0,
+							unknownCount: 0,
+							issues: [],
+							caption: null,
+							format: null,
+							runId: null,
+							hasTemplateCode: false,
+						},
+					};
+				}
+			}),
+	);
+
 	const figures: FigureItem[] = files(figuresDir)
 		.filter((e) => isFigureFile(e.name))
 		.map((e) => ({ path: `analysis/figures/${e.name}`, name: e.name }));
@@ -254,6 +301,7 @@ async function fetchPanelData(workspaceId: string): Promise<PanelData> {
 		contracts: contractCards,
 		schemas: schemaCards,
 		etls: etlCards,
+		figureChecks: figureCheckCards,
 		figures,
 		ledger,
 		ledgerError,
@@ -830,6 +878,190 @@ export function EtlCard({ card, lang }: { card: EtlCard; lang: Lang }) {
 	);
 }
 
+const FIGURE_CHECK_GROUP_ORDER = ["image", "annotation", "text", "metadata"];
+
+function figureCheckGroupLabel(group: string, lang: Lang): string {
+	switch (group) {
+		case "image":
+			return t("dataPanelFigureCheckGroupImage", lang);
+		case "annotation":
+			return t("dataPanelFigureCheckGroupAnnotation", lang);
+		case "text":
+			return t("dataPanelFigureCheckGroupText", lang);
+		case "metadata":
+			return t("dataPanelFigureCheckGroupMetadata", lang);
+		default:
+			return group;
+	}
+}
+
+export function FigureCheckCard({
+	card,
+	lang,
+}: {
+	card: FigureCheckCard;
+	lang: Lang;
+}) {
+	const s = card.summary;
+	// Fixed four-group checklist order; any unexpected group is appended so no
+	// issue is silently dropped. Empty groups render an honest "clear" line.
+	const groups = [...FIGURE_CHECK_GROUP_ORDER];
+	for (const it of s.issues) {
+		if (!groups.includes(it.group)) groups.push(it.group);
+	}
+	return (
+		<div
+			data-testid="data-figure-check-card"
+			className="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-2.5 py-2"
+		>
+			<div className="flex flex-wrap items-center gap-1.5">
+				<span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-[var(--color-fg)]">
+					{card.name}
+				</span>
+				{s.ok && s.template && (
+					<span className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[9.5px] text-[var(--color-fg-3)]">
+						{t("dataPanelFigureCheckTemplate", lang)}: {s.template}
+					</span>
+				)}
+				{s.ok && s.format && (
+					<span className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--color-fg-3)]">
+						{s.format}
+					</span>
+				)}
+				{s.ok && s.runId && (
+					<span className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--color-fg-3)]">
+						{s.runId}
+					</span>
+				)}
+				{s.ok && (
+					<span
+						data-testid="data-figure-check-status"
+						className={`rounded px-1.5 py-0.5 text-[9.5px] font-medium ${
+							s.checkOk
+								? "bg-[color-mix(in_oklab,var(--color-green)_18%,transparent)] text-[var(--color-green)]"
+								: "bg-[color-mix(in_oklab,var(--color-red)_18%,transparent)] text-[var(--color-red)]"
+						}`}
+					>
+						{s.checkOk
+							? t("dataPanelFigureCheckPass", lang)
+							: `${s.errorCount} ${t("dataPanelFigureCheckDefects", lang)}`}
+					</span>
+				)}
+				{s.ok && s.hasTemplateCode && (
+					<span className="rounded bg-[color-mix(in_oklab,var(--color-accent)_16%,transparent)] px-1.5 py-0.5 text-[9.5px] text-[var(--color-accent)]">
+						{t("dataPanelFigureCheckHasCode", lang)}
+					</span>
+				)}
+			</div>
+			{!s.ok ? (
+				<div className="mt-1.5">
+					<ErrorNote
+						label={t("dataPanelParseError", lang)}
+						detail={s.error ?? ""}
+					/>
+				</div>
+			) : (
+				<>
+					<div className="mt-1 text-[10px] leading-relaxed text-[var(--color-fg-4)]">
+						{t("dataPanelFigureCheckNotice", lang)}
+					</div>
+					<div className="mt-1.5 flex flex-wrap gap-2 text-[9.5px]">
+						<span className="text-[var(--color-red)]">
+							{t("dataPanelDriftErrors", lang)} {s.errorCount}
+						</span>
+						<span className="text-[var(--color-amber)]">
+							{t("dataPanelDriftWarnings", lang)} {s.warningCount}
+						</span>
+						<span className="text-[var(--color-fg-3)]">
+							{t("dataPanelDriftInfos", lang)} {s.infoCount}
+						</span>
+						<span className="text-[var(--color-fg-4)]">
+							{t("dataPanelFigureCheckUnknown", lang)} {s.unknownCount}
+						</span>
+					</div>
+					{!s.checkOk && (
+						<div className="mt-1.5">
+							<ErrorNote
+								label={`${s.errorCount} ${t("dataPanelFigureCheckDefects", lang)}`}
+								detail={t("dataPanelFigureCheckNotice", lang)}
+							/>
+						</div>
+					)}
+					<div className="mt-1.5 flex flex-col gap-1">
+						{groups.map((group) => {
+							const items = s.issues.filter((it) => it.group === group);
+							return (
+								<div
+									key={group}
+									data-testid="data-figure-check-group"
+									className="rounded-md border border-[var(--color-line)] px-2 py-1"
+								>
+									<div className="flex flex-wrap items-baseline gap-1.5">
+										<span className="text-[9.5px] uppercase tracking-wider text-[var(--color-fg-3)]">
+											{figureCheckGroupLabel(group, lang)}
+										</span>
+										{items.length === 0 ? (
+											<span className="text-[9.5px] text-[var(--color-green)]">
+												{t("dataPanelFigureCheckGroupClear", lang)}
+											</span>
+										) : (
+											<span className="font-mono text-[9px] text-[var(--color-fg-4)]">
+												{items.length}
+											</span>
+										)}
+									</div>
+									{items.length > 0 && (
+										<div className="mt-0.5 flex flex-col gap-0.5">
+											{items.map((it, i) => (
+												<div
+													// biome-ignore lint/suspicious/noArrayIndexKey: issues are positional; code+group may repeat
+													key={i}
+													data-testid="data-figure-check-issue"
+												>
+													<div className="flex flex-wrap items-baseline gap-1.5 text-[10px]">
+														<span
+															className={`font-medium ${driftTone(it.severity)}`}
+														>
+															{it.severity}
+														</span>
+														<span className="font-mono text-[var(--color-fg-2)]">
+															{it.code}
+														</span>
+														<span className="min-w-0 text-[var(--color-fg-4)]">
+															{it.message}
+														</span>
+													</div>
+													{(it.fixKey || it.locator) && (
+														<div className="mt-0.5 font-mono text-[9px] text-[var(--color-fg-4)]">
+															{t("dataPanelFigureCheckFix", lang)}:{" "}
+															{it.fixKey || "—"}
+															{it.locator ? ` · ${it.locator}` : ""}
+														</div>
+													)}
+												</div>
+											))}
+										</div>
+									)}
+								</div>
+							);
+						})}
+					</div>
+					{s.caption && (
+						<div className="mt-1.5">
+							<div className="text-[9.5px] uppercase tracking-wider text-[var(--color-fg-4)]">
+								{t("dataPanelFigureCheckCaption", lang)}
+							</div>
+							<div className="mt-0.5 text-[10px] leading-relaxed text-[var(--color-fg-2)]">
+								{s.caption}
+							</div>
+						</div>
+					)}
+				</>
+			)}
+		</div>
+	);
+}
+
 export function DataPanel({
 	workspaceId,
 	onExpand,
@@ -873,6 +1105,7 @@ export function DataPanel({
 			data.contracts.length > 0 ||
 			data.schemas.length > 0 ||
 			data.etls.length > 0 ||
+			data.figureChecks.length > 0 ||
 			data.figures.length > 0 ||
 			!!data.ledger ||
 			!!data.ledgerError ||
@@ -1047,7 +1280,26 @@ export function DataPanel({
 						)}
 					</section>
 
-					{/* 6. Run ledger */}
+					{/* 6. Figure precheck (check_figure artifacts) */}
+					<section>
+						<SectionTitle>
+							{t("dataPanelFigureCheck", lang)}
+							{data.figureChecks.length > 0
+								? ` · ${data.figureChecks.length}`
+								: ""}
+						</SectionTitle>
+						{data.figureChecks.length === 0 ? (
+							<EmptyHint text={t("dataPanelNoFigureCheck", lang)} />
+						) : (
+							<div className="flex flex-col gap-1.5 px-1">
+								{data.figureChecks.map((card) => (
+									<FigureCheckCard key={card.path} card={card} lang={lang} />
+								))}
+							</div>
+						)}
+					</section>
+
+					{/* 7. Run ledger */}
 					<section>
 						<SectionTitle>{t("dataPanelLedger", lang)}</SectionTitle>
 						{data.ledgerError ? (
@@ -1105,7 +1357,7 @@ export function DataPanel({
 						)}
 					</section>
 
-					{/* 7. Reports & scripts — open through the existing preview route */}
+					{/* 8. Reports & scripts — open through the existing preview route */}
 					<section>
 						<SectionTitle>
 							{t("dataPanelReports", lang)}

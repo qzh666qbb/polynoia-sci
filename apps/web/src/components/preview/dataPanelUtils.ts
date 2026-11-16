@@ -478,6 +478,114 @@ export function parseEtlArtifact(raw: string): EtlSummary {
 	};
 }
 
+export type FigureCheckIssue = {
+	/** Rule group: image / annotation / text / metadata. */
+	group: string;
+	code: string;
+	/** error / warning / info — info-grade *_unknown means "not machine-decidable
+	 * from the given metadata", NEVER a fabricated pass. */
+	severity: string;
+	message: string;
+	/** Machine-actionable fix identifier + the metadata field / control id to jump to. */
+	fixKey: string;
+	locator: string;
+};
+
+export type FigureCheckSummary = {
+	/** false = unreadable/invalid/not-a-figure-check-report — say so, never guess. */
+	ok: boolean;
+	error: string | null;
+	template: string | null;
+	/** check.ok — no ERROR-grade defect (warnings/info advise, never gate delivery). */
+	checkOk: boolean;
+	errorCount: number;
+	warningCount: number;
+	infoCount: number;
+	unknownCount: number;
+	issues: FigureCheckIssue[];
+	caption: string | null;
+	format: string | null;
+	runId: string | null;
+	hasTemplateCode: boolean;
+};
+
+/** Parse a check_figure artifact (structure per server research/figure_check.py
+ * figure_artifact): {kind:"figure_check", meta:{...}, check:{template, ok,
+ * error_count, warning_count, info_count, unknown_count, issues:[{group, code,
+ * severity, message, fix_key, locator}]}, caption, template_code?}. Also accepts a
+ * bare check report {issues:[...], ok, ...}. Anything without an issues list is
+ * rejected honestly. The precheck is machine-decidable ONLY over the given
+ * metadata: an absent field is *_unknown (info), never a fabricated pass; ok means
+ * no ERROR-grade defect — warnings/info advise and never gate delivery. */
+export function parseFigureCheckArtifact(raw: string): FigureCheckSummary {
+	const fail = (error: string): FigureCheckSummary => ({
+		ok: false,
+		error,
+		template: null,
+		checkOk: false,
+		errorCount: 0,
+		warningCount: 0,
+		infoCount: 0,
+		unknownCount: 0,
+		issues: [],
+		caption: null,
+		format: null,
+		runId: null,
+		hasTemplateCode: false,
+	});
+	let doc: unknown;
+	try {
+		doc = JSON.parse(raw);
+	} catch (e) {
+		return fail(e instanceof Error ? e.message : String(e));
+	}
+	if (typeof doc !== "object" || doc === null || Array.isArray(doc))
+		return fail("figure-check artifact must be a JSON object");
+	const top = doc as Record<string, unknown>;
+	const wrapped =
+		typeof top.check === "object" &&
+		top.check !== null &&
+		!Array.isArray(top.check);
+	const check = wrapped ? (top.check as Record<string, unknown>) : top;
+	if (!Array.isArray(check.issues))
+		return fail("not a figure-check report (missing issues list)");
+
+	const issues: FigureCheckIssue[] = [];
+	for (const it of check.issues as unknown[]) {
+		if (typeof it !== "object" || it === null) continue;
+		const o = it as Record<string, unknown>;
+		issues.push({
+			group: typeof o.group === "string" ? o.group : "",
+			code: typeof o.code === "string" ? o.code : "",
+			severity: typeof o.severity === "string" ? o.severity : "info",
+			message: typeof o.message === "string" ? o.message : "",
+			fixKey: typeof o.fix_key === "string" ? o.fix_key : "",
+			locator: typeof o.locator === "string" ? o.locator : "",
+		});
+	}
+	const meta =
+		typeof top.meta === "object" && top.meta !== null
+			? (top.meta as Record<string, unknown>)
+			: {};
+	return {
+		ok: true,
+		error: null,
+		template: typeof check.template === "string" ? check.template : null,
+		checkOk: check.ok === true,
+		errorCount: typeof check.error_count === "number" ? check.error_count : 0,
+		warningCount:
+			typeof check.warning_count === "number" ? check.warning_count : 0,
+		infoCount: typeof check.info_count === "number" ? check.info_count : 0,
+		unknownCount:
+			typeof check.unknown_count === "number" ? check.unknown_count : 0,
+		issues,
+		caption: typeof top.caption === "string" ? top.caption : null,
+		format: typeof meta.format === "string" ? meta.format : null,
+		runId: typeof meta.run_id === "string" ? meta.run_id : null,
+		hasTemplateCode: typeof top.template_code === "string",
+	};
+}
+
 /** uploads/ data files the health section parses. */
 export const isSheetFile = (name: string): boolean =>
 	/\.(csv|tsv)$/i.test(name);
@@ -497,3 +605,9 @@ export const isSchemaFile = (name: string): boolean =>
 /** analysis/ ETL artifacts the agent saved from run_etl (etl.json,
  * etl-clean.json, …). The parser still rejects non-ETL JSON honestly. */
 export const isEtlFile = (name: string): boolean => /etl.*\.json$/i.test(name);
+
+/** analysis/ figure precheck artifacts the agent saved from check_figure
+ * (figure-check.json, figure-check-fig1.json, …). The parser still rejects
+ * non-figure-check JSON honestly. */
+export const isFigureCheckFile = (name: string): boolean =>
+	/figure-check.*\.json$/i.test(name);
