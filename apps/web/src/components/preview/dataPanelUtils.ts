@@ -344,6 +344,140 @@ export function parseSchemaArtifact(raw: string): SchemaSummary {
 	};
 }
 
+export type EtlStep = {
+	kind: string;
+	label: string | null;
+	params: Record<string, unknown>;
+};
+
+export type EtlTrace = {
+	index: number;
+	kind: string;
+	label: string | null;
+	rowsIn: number;
+	rowsOut: number;
+	ms: number;
+	ok: boolean;
+	error: string | null;
+};
+
+export type EtlCode = { dialect: string; source: string };
+
+export type EtlSummary = {
+	/** false = unreadable/invalid/not-an-etl-artifact — say so, never guess. */
+	ok: boolean;
+	error: string | null;
+	/** result.ok — did the pipeline run clean (vs. stop at a failing step)? */
+	pipelineOk: boolean;
+	pipelineError: string | null;
+	rowCount: number;
+	rowsTruncated: boolean;
+	steps: EtlStep[];
+	trace: EtlTrace[];
+	code: EtlCode[];
+};
+
+/** Parse a run_etl artifact (structure per server research/etl.py
+ * pipeline_artifact): {kind:"etl", steps:[...], result:{ok,row_count,rows,
+ * rows_truncated,trace,error}, code:{pandas,r,sql}}. Also accepts a bare
+ * {steps, result} without the kind wrapper. Anything without a steps list is
+ * rejected honestly — never fabricated into a pipeline. The trace is advisory
+ * evidence (rows/ms per step); exported code is a faithful starting point, not a
+ * bit-level reproduction. */
+export function parseEtlArtifact(raw: string): EtlSummary {
+	const fail = (error: string): EtlSummary => ({
+		ok: false,
+		error,
+		pipelineOk: false,
+		pipelineError: null,
+		rowCount: 0,
+		rowsTruncated: false,
+		steps: [],
+		trace: [],
+		code: [],
+	});
+	let doc: unknown;
+	try {
+		doc = JSON.parse(raw);
+	} catch (e) {
+		return fail(e instanceof Error ? e.message : String(e));
+	}
+	if (typeof doc !== "object" || doc === null || Array.isArray(doc))
+		return fail("ETL artifact must be a JSON object");
+	const top = doc as Record<string, unknown>;
+	if (!Array.isArray(top.steps))
+		return fail("not an ETL artifact (missing steps list)");
+
+	const steps: EtlStep[] = [];
+	for (const s of top.steps as unknown[]) {
+		if (typeof s !== "object" || s === null) continue;
+		const o = s as Record<string, unknown>;
+		if (typeof o.kind !== "string") continue;
+		steps.push({
+			kind: o.kind,
+			label: typeof o.label === "string" ? o.label : null,
+			params:
+				typeof o.params === "object" && o.params !== null
+					? (o.params as Record<string, unknown>)
+					: {},
+		});
+	}
+
+	const result =
+		typeof top.result === "object" && top.result !== null
+			? (top.result as Record<string, unknown>)
+			: {};
+	const errRaw = result.error;
+	const pipelineError =
+		typeof errRaw === "object" &&
+		errRaw !== null &&
+		typeof (errRaw as Record<string, unknown>).message === "string"
+			? ((errRaw as Record<string, unknown>).message as string)
+			: null;
+	const trace: EtlTrace[] = [];
+	if (Array.isArray(result.trace)) {
+		for (const t of result.trace as unknown[]) {
+			if (typeof t !== "object" || t === null) continue;
+			const o = t as Record<string, unknown>;
+			const te = o.error;
+			trace.push({
+				index: typeof o.index === "number" ? o.index : 0,
+				kind: typeof o.kind === "string" ? o.kind : "",
+				label: typeof o.label === "string" ? o.label : null,
+				rowsIn: typeof o.rows_in === "number" ? o.rows_in : 0,
+				rowsOut: typeof o.rows_out === "number" ? o.rows_out : 0,
+				ms: typeof o.ms === "number" ? o.ms : 0,
+				ok: o.ok === true,
+				error:
+					typeof te === "object" &&
+					te !== null &&
+					typeof (te as Record<string, unknown>).message === "string"
+						? ((te as Record<string, unknown>).message as string)
+						: null,
+			});
+		}
+	}
+	const code: EtlCode[] = [];
+	if (typeof top.code === "object" && top.code !== null) {
+		for (const [dialect, source] of Object.entries(
+			top.code as Record<string, unknown>,
+		)) {
+			if (typeof source === "string") code.push({ dialect, source });
+		}
+	}
+	return {
+		ok: true,
+		error: null,
+		pipelineOk: result.ok === true,
+		pipelineError,
+		rowCount: typeof result.row_count === "number" ? result.row_count : 0,
+		rowsTruncated: result.rows_truncated === true,
+		steps,
+		trace,
+		code,
+	};
+}
+
 /** uploads/ data files the health section parses. */
 export const isSheetFile = (name: string): boolean =>
 	/\.(csv|tsv)$/i.test(name);
@@ -359,3 +493,7 @@ export const isRunReport = (name: string): boolean => /^R-.*\.md$/i.test(name);
  * schema-v2.json, …). The parser still rejects non-schema JSON honestly. */
 export const isSchemaFile = (name: string): boolean =>
 	/schema.*\.json$/i.test(name);
+
+/** analysis/ ETL artifacts the agent saved from run_etl (etl.json,
+ * etl-clean.json, …). The parser still rejects non-ETL JSON honestly. */
+export const isEtlFile = (name: string): boolean => /etl.*\.json$/i.test(name);

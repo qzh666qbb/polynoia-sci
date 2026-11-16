@@ -98,7 +98,10 @@ const STR = {
 		en: "Enable Full access for this conversation and all members? This skips tool approval and does not provide system isolation or privilege elevation.",
 	},
 	toolPermissionsWaiting: { zh: "等待权限同步", en: "Waiting for permissions" },
-	toolPermissionsPending: { zh: "待审批 · {count}", en: "Pending approvals · {count}" },
+	toolPermissionsPending: {
+		zh: "待审批 · {count}",
+		en: "Pending approvals · {count}",
+	},
 	toolPermissionsAgent: { zh: "代理", en: "Agent" },
 	toolPermissionsReason: { zh: "原因", en: "Reason" },
 	toolPermissionsArgs: { zh: "完整参数", en: "Full arguments" },
@@ -122,7 +125,10 @@ const STR = {
 	toolReasonProcessControl: { zh: "进程控制", en: "Process control" },
 	toolReasonConflictWrite: { zh: "冲突写入", en: "Conflicting write" },
 	toolReasonUnrestricted: { zh: "不受限操作", en: "Unrestricted operation" },
-	toolReasonOther: { zh: "未识别的原因：{reason}", en: "Unrecognized reason: {reason}" },
+	toolReasonOther: {
+		zh: "未识别的原因：{reason}",
+		en: "Unrecognized reason: {reason}",
+	},
 	/* Conversation ⋮ actions menu */
 	convPin: { zh: "置顶", en: "Pin" },
 	convUnpin: { zh: "取消置顶", en: "Unpin" },
@@ -252,7 +258,10 @@ const STR = {
 		zh: "已达深度上限,结果被截断",
 		en: "Depth limit reached; results truncated",
 	},
-	lineageNotFound: { zh: "节点不在血缘图中", en: "Node not in the lineage graph" },
+	lineageNotFound: {
+		zh: "节点不在血缘图中",
+		en: "Node not in the lineage graph",
+	},
 	lineageInputs: { zh: "输入", en: "Inputs" },
 	lineageOutputs: { zh: "输出", en: "Outputs" },
 	lineageMetrics: { zh: "指标", en: "Metrics" },
@@ -342,7 +351,10 @@ const STR = {
 	reproStateAdded: { zh: "新增", en: "added" },
 	reproStateIncompatible: { zh: "不兼容", en: "incompatible" },
 	reproNoDrift: { zh: "六类均无漂移", en: "No drift in any category" },
-	reproVersionSkewWarn: { zh: "版本偏斜仅警告", en: "version skew is warn-only" },
+	reproVersionSkewWarn: {
+		zh: "版本偏斜仅警告",
+		en: "version skew is warn-only",
+	},
 	reproHonestLabel: {
 		zh: "复现=同输入重跑+指标容差比对, 非位级回放",
 		en: "Reproduce = same-input rerun + metric tolerance compare, not bit-replay",
@@ -372,9 +384,15 @@ const STR = {
 	reproDriftCurrent: { zh: "当前值", en: "Current" },
 	scienceOutputTitle: { zh: "科学输出", en: "Science output" },
 	scienceOutputMetricsSuffix: { zh: "项指标", en: "metrics" },
-	scienceOutputEmpty: { zh: "无结构化数值结论", en: "No structured conclusion" },
+	scienceOutputEmpty: {
+		zh: "无结构化数值结论",
+		en: "No structured conclusion",
+	},
 	scienceOutputHandoffRepro: { zh: "在复现锁中打开", en: "Open in repro lock" },
-	scienceOutputHandoffQuality: { zh: "在质量面板中打开", en: "Open in quality panel" },
+	scienceOutputHandoffQuality: {
+		zh: "在质量面板中打开",
+		en: "Open in quality panel",
+	},
 	scienceOutputHonest: {
 		zh: "复用现有指标口径;代理/非确定性随值标注",
 		en: "Reuses existing metric calibers; proxy/non-deterministic labelled per value",
@@ -1255,7 +1273,10 @@ const STR = {
 		en: "No writing-eval records yet. Run scripts/testkit/run_writing_eval.py --set writing-seed-v1 (or build a set from the library) and the four metrics appear here.",
 	},
 	citationTruthRate: { zh: "引用真实率", en: "Citation truth rate" },
-	claimEvidenceAlignment: { zh: "论断-证据对齐率", en: "Claim–evidence alignment" },
+	claimEvidenceAlignment: {
+		zh: "论断-证据对齐率",
+		en: "Claim–evidence alignment",
+	},
 	consistencyPassRate: { zh: "一致性检查通过率", en: "Consistency pass rate" },
 	reviewConvergenceRounds: { zh: "评审收敛轮数", en: "Review rounds" },
 	writingComposite: { zh: "写作综合分", en: "Writing composite" },
@@ -1900,7 +1921,10 @@ const STR = {
 		en: "Ask the experiment data analyst in chat to run the experiment-data skill; artifacts will show up here.",
 	},
 	dataPanelHealth: { zh: "数据体检", en: "Data health" },
-	dataPanelContracts: { zh: "口径契约与基线", en: "Metric contracts & baselines" },
+	dataPanelContracts: {
+		zh: "口径契约与基线",
+		en: "Metric contracts & baselines",
+	},
 	dataPanelFigures: { zh: "图表廊", en: "Figure gallery" },
 	dataPanelLedger: { zh: "运行台账", en: "Run ledger" },
 	dataPanelReports: { zh: "报告与脚本", en: "Reports & scripts" },
@@ -1941,7 +1965,10 @@ const STR = {
 	dataPanelStatusWaived: { zh: "已豁免", en: "Waived" },
 	dataPanelStatusOther: { zh: "未确认", en: "Unconfirmed" },
 	dataPanelDecisionRef: { zh: "决策依据", en: "Decision ref" },
-	dataPanelNoDecisionRef: { zh: "缺少 decision_ref", en: "missing decision_ref" },
+	dataPanelNoDecisionRef: {
+		zh: "缺少 decision_ref",
+		en: "missing decision_ref",
+	},
 	dataPanelPrimaryMetric: { zh: "主指标", en: "Primary" },
 	dataPanelMetrics: { zh: "指标清单", en: "Metrics" },
 	dataPanelOpenFigure: {
@@ -1969,6 +1996,23 @@ const STR = {
 	dataPanelDriftErrors: { zh: "错误", en: "Errors" },
 	dataPanelDriftWarnings: { zh: "警告", en: "Warnings" },
 	dataPanelDriftInfos: { zh: "提示", en: "Info" },
+	dataPanelEtl: { zh: "数据整理", en: "ETL pipeline" },
+	dataPanelNoEtl: {
+		zh: "analysis/ 下暂无 ETL 产物（run_etl）。",
+		en: "No ETL artifact under analysis/ yet (run_etl output).",
+	},
+	dataPanelEtlNotice: {
+		zh: "预览按上限截断但行数如实；导出代码是忠实起点、非逐位复现；map 用受限求值器（非 eval/exec，无属性/导入）。只读，不改数据。",
+		en: "Preview is capped but row_count is truthful; exported code is a faithful starting point, not a bit-level reproduction; map uses a restricted evaluator (not eval/exec, no attribute/import). Read-only — never edits data.",
+	},
+	dataPanelEtlRanClean: { zh: "运行完成", en: "Ran clean" },
+	dataPanelEtlStopped: { zh: "中途失败", en: "Stopped on error" },
+	dataPanelEtlSteps: { zh: "步", en: "steps" },
+	dataPanelEtlStepChain: { zh: "步骤链 · 逐步轨迹", en: "Step chain · trace" },
+	dataPanelEtlInOut: { zh: "入→出", en: "in→out" },
+	dataPanelEtlParams: { zh: "参数", en: "params" },
+	dataPanelEtlCode: { zh: "导出代码", en: "Exported code" },
+	dataPanelEtlTruncated: { zh: "预览已截断", en: "preview truncated" },
 } as const;
 
 export type TKey = keyof typeof STR;

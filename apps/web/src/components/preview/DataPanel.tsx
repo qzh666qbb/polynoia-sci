@@ -7,9 +7,11 @@
  *   2. 口径契约   baselines/*\/metric_contract.json → status cards
  *   3. Schema    analysis/*schema*.json → infer_schema report (heuristic types/
  *      keys/deps/correlations + advisory drift), read-only candidate display
- *   4. 图表廊     analysis/figures/* → thumbnail grid (blob endpoint URLs)
- *   5. 运行台账   runs/ledger.csv → read-only table
- *   6. 报告入口   analyze.py / results.csv / R-*.md / 对齐表 / root *.md →
+ *   4. 数据整理   analysis/*etl*.json → run_etl step chain + rows/ms trace +
+ *      pandas/R/SQL export (faithful starting point, not bit-level repro)
+ *   5. 图表廊     analysis/figures/* → thumbnail grid (blob endpoint URLs)
+ *   6. 运行台账   runs/ledger.csv → read-only table
+ *   7. 报告入口   analyze.py / results.csv / R-*.md / 对齐表 / root *.md →
  *      openCenterFile (existing preview route)
  * Every section shows an honest empty state when its source is absent — never
  * fabricated data. Refreshes on store.workspaceFilesTick.
@@ -23,12 +25,15 @@ import { useStore } from "../../store";
 import {
 	type ColumnKind,
 	type ContractSummary,
+	type EtlSummary,
 	type SchemaSummary,
 	type SheetSummary,
+	isEtlFile,
 	isFigureFile,
 	isRunReport,
 	isSchemaFile,
 	isSheetFile,
+	parseEtlArtifact,
 	parseMetricContract,
 	parseSchemaArtifact,
 	parseSheetRows,
@@ -50,6 +55,7 @@ type UploadCard = {
 };
 type ContractCard = { path: string; summary: ContractSummary };
 type SchemaCard = { path: string; name: string; summary: SchemaSummary };
+type EtlCard = { path: string; name: string; summary: EtlSummary };
 type FigureItem = { path: string; name: string };
 type LedgerTable = { header: string[]; rows: string[][] };
 
@@ -57,6 +63,7 @@ export type PanelData = {
 	uploads: UploadCard[];
 	contracts: ContractCard[];
 	schemas: SchemaCard[];
+	etls: EtlCard[];
 	figures: FigureItem[];
 	ledger: LedgerTable | null;
 	ledgerError: string | null;
@@ -72,7 +79,7 @@ function figureUrl(workspaceId: string, path: string): string {
 	);
 }
 
-/** Fetch all six sections. Directory listings are single-level (backend
+/** Fetch all seven sections. Directory listings are single-level (backend
  * contract); a 404 dir means "not produced yet" → honest empty, not an error. */
 async function fetchPanelData(workspaceId: string): Promise<PanelData> {
 	const listDir = async (path: string): Promise<DirEntry[]> => {
@@ -175,6 +182,34 @@ async function fetchPanelData(workspaceId: string): Promise<PanelData> {
 			}),
 	);
 
+	const etlCards: EtlCard[] = await Promise.all(
+		files(analysis)
+			.filter((e) => isEtlFile(e.name))
+			.map(async (e) => {
+				const path = `analysis/${e.name}`;
+				try {
+					const { content } = await api.workspaceFileRead(workspaceId, path);
+					return { path, name: e.name, summary: parseEtlArtifact(content) };
+				} catch (readErr) {
+					return {
+						path,
+						name: e.name,
+						summary: {
+							ok: false,
+							error: String(readErr),
+							pipelineOk: false,
+							pipelineError: null,
+							rowCount: 0,
+							rowsTruncated: false,
+							steps: [],
+							trace: [],
+							code: [],
+						},
+					};
+				}
+			}),
+	);
+
 	const figures: FigureItem[] = files(figuresDir)
 		.filter((e) => isFigureFile(e.name))
 		.map((e) => ({ path: `analysis/figures/${e.name}`, name: e.name }));
@@ -218,6 +253,7 @@ async function fetchPanelData(workspaceId: string): Promise<PanelData> {
 		uploads: uploadCards,
 		contracts: contractCards,
 		schemas: schemaCards,
+		etls: etlCards,
 		figures,
 		ledger,
 		ledgerError,
@@ -642,6 +678,158 @@ export function SchemaCard({ card, lang }: { card: SchemaCard; lang: Lang }) {
 	);
 }
 
+export function EtlCard({ card, lang }: { card: EtlCard; lang: Lang }) {
+	const s = card.summary;
+	return (
+		<div
+			data-testid="data-etl-card"
+			className="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-2.5 py-2"
+		>
+			<div className="flex flex-wrap items-center gap-1.5">
+				<span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-[var(--color-fg)]">
+					{card.name}
+				</span>
+				{s.ok && (
+					<span className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[9.5px] text-[var(--color-fg-3)]">
+						{s.rowCount} {t("dataPanelRows", lang)} · {s.steps.length}{" "}
+						{t("dataPanelEtlSteps", lang)}
+					</span>
+				)}
+				{s.ok && (
+					<span
+						data-testid="data-etl-status"
+						className={`rounded px-1.5 py-0.5 text-[9.5px] font-medium ${
+							s.pipelineOk
+								? "bg-[color-mix(in_oklab,var(--color-green)_18%,transparent)] text-[var(--color-green)]"
+								: "bg-[color-mix(in_oklab,var(--color-red)_18%,transparent)] text-[var(--color-red)]"
+						}`}
+					>
+						{s.pipelineOk
+							? t("dataPanelEtlRanClean", lang)
+							: t("dataPanelEtlStopped", lang)}
+					</span>
+				)}
+				{s.ok && s.rowsTruncated && (
+					<span className="rounded bg-[color-mix(in_oklab,var(--color-amber)_18%,transparent)] px-1.5 py-0.5 text-[9.5px] text-[var(--color-amber)]">
+						{t("dataPanelEtlTruncated", lang)}
+					</span>
+				)}
+			</div>
+			{!s.ok ? (
+				<div className="mt-1.5">
+					<ErrorNote
+						label={t("dataPanelParseError", lang)}
+						detail={s.error ?? ""}
+					/>
+				</div>
+			) : (
+				<>
+					<div className="mt-1 text-[10px] leading-relaxed text-[var(--color-fg-4)]">
+						{t("dataPanelEtlNotice", lang)}
+					</div>
+					{!s.pipelineOk && s.pipelineError && (
+						<div className="mt-1.5">
+							<ErrorNote
+								label={t("dataPanelEtlStopped", lang)}
+								detail={s.pipelineError}
+							/>
+						</div>
+					)}
+					{s.steps.length > 0 && (
+						<div className="mt-1.5">
+							<div className="text-[9.5px] uppercase tracking-wider text-[var(--color-fg-4)]">
+								{t("dataPanelEtlStepChain", lang)}
+							</div>
+							<div className="mt-1 flex flex-col gap-1">
+								{s.steps.map((step, i) => {
+									const tr = s.trace.find((x) => x.index === i) ?? s.trace[i];
+									const params = JSON.stringify(step.params);
+									return (
+										<div
+											// biome-ignore lint/suspicious/noArrayIndexKey: steps are positional in the chain
+											key={i}
+											data-testid="data-etl-step"
+											className="rounded-md border border-[var(--color-line)] px-2 py-1"
+										>
+											<div className="flex flex-wrap items-baseline gap-1.5 text-[10.5px]">
+												<span className="font-mono text-[var(--color-fg-4)]">
+													{i}
+												</span>
+												<span className="font-mono font-medium text-[var(--color-fg-2)]">
+													{step.kind}
+												</span>
+												{step.label && (
+													<span className="min-w-0 truncate text-[var(--color-fg-4)]">
+														{step.label}
+													</span>
+												)}
+												{tr && (
+													<span
+														className={`ml-auto font-medium ${
+															tr.ok
+																? "text-[var(--color-green)]"
+																: "text-[var(--color-red)]"
+														}`}
+													>
+														{tr.ok ? "✓" : "✗"}
+													</span>
+												)}
+											</div>
+											{tr && (
+												<div className="mt-0.5 flex flex-wrap gap-2 text-[9.5px] text-[var(--color-fg-3)]">
+													<span>
+														{t("dataPanelEtlInOut", lang)}: {tr.rowsIn} →{" "}
+														{tr.rowsOut}
+													</span>
+													<span>{tr.ms}ms</span>
+												</div>
+											)}
+											{tr && !tr.ok && tr.error && (
+												<div className="mt-0.5 break-all text-[9.5px] text-[var(--color-red)]">
+													{tr.error}
+												</div>
+											)}
+											<div
+												className="mt-0.5 truncate font-mono text-[9px] text-[var(--color-fg-4)]"
+												title={`${t("dataPanelEtlParams", lang)}: ${params}`}
+											>
+												{params}
+											</div>
+										</div>
+									);
+								})}
+							</div>
+						</div>
+					)}
+					{s.code.length > 0 && (
+						<div className="mt-1.5">
+							<div className="text-[9.5px] uppercase tracking-wider text-[var(--color-fg-4)]">
+								{t("dataPanelEtlCode", lang)}
+							</div>
+							<div className="mt-1 flex flex-col gap-1">
+								{s.code.map((c) => (
+									<details
+										key={c.dialect}
+										data-testid="data-etl-code"
+										className="rounded-md border border-[var(--color-line)]"
+									>
+										<summary className="cursor-pointer px-2 py-1 font-mono text-[10px] text-[var(--color-fg-2)]">
+											{c.dialect}
+										</summary>
+										<pre className="max-h-64 overflow-auto border-t border-[var(--color-line)] px-2 py-1.5 font-mono text-[9.5px] leading-relaxed text-[var(--color-fg-3)]">
+											{c.source}
+										</pre>
+									</details>
+								))}
+							</div>
+						</div>
+					)}
+				</>
+			)}
+		</div>
+	);
+}
+
 export function DataPanel({
 	workspaceId,
 	onExpand,
@@ -684,6 +872,7 @@ export function DataPanel({
 		(data.uploads.length > 0 ||
 			data.contracts.length > 0 ||
 			data.schemas.length > 0 ||
+			data.etls.length > 0 ||
 			data.figures.length > 0 ||
 			!!data.ledger ||
 			!!data.ledgerError ||
@@ -801,7 +990,24 @@ export function DataPanel({
 						)}
 					</section>
 
-					{/* 4. Figure gallery */}
+					{/* 4. ETL step chain (run_etl artifacts) */}
+					<section>
+						<SectionTitle>
+							{t("dataPanelEtl", lang)}
+							{data.etls.length > 0 ? ` · ${data.etls.length}` : ""}
+						</SectionTitle>
+						{data.etls.length === 0 ? (
+							<EmptyHint text={t("dataPanelNoEtl", lang)} />
+						) : (
+							<div className="flex flex-col gap-1.5 px-1">
+								{data.etls.map((card) => (
+									<EtlCard key={card.path} card={card} lang={lang} />
+								))}
+							</div>
+						)}
+					</section>
+
+					{/* 5. Figure gallery */}
 					<section>
 						<SectionTitle>
 							{t("dataPanelFigures", lang)}
@@ -841,7 +1047,7 @@ export function DataPanel({
 						)}
 					</section>
 
-					{/* 5. Run ledger */}
+					{/* 6. Run ledger */}
 					<section>
 						<SectionTitle>{t("dataPanelLedger", lang)}</SectionTitle>
 						{data.ledgerError ? (
@@ -899,7 +1105,7 @@ export function DataPanel({
 						)}
 					</section>
 
-					{/* 6. Reports & scripts — open through the existing preview route */}
+					{/* 7. Reports & scripts — open through the existing preview route */}
 					<section>
 						<SectionTitle>
 							{t("dataPanelReports", lang)}
