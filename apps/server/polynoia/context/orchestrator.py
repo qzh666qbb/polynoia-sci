@@ -71,6 +71,11 @@ def build_orchestrator_protocol_layer(
             "用户消息里如果出现 `pip install` / 绝对路径解释器,你 dispatch 时**必须**替换为 `uv` 等效写法,"
             "不要原样照搬。",
             "- 更适合「几个人一起想清楚」(权衡 / 评审 / 共识)而不是拆独立产物时,改用 `discuss`。",
+            "- **评审需要「收敛判定」时用 `vote`**(证据是否充分 / 矛盾如何裁决 / 指标是否达标):"
+            "它召集 2-5 名评审**独立并行**表决(支持/反对/弃权 + 理由),平台确定性统计多数 + 少数意见留档。"
+            "`discuss` 适合发散碰撞,`vote` 适合要一个明确判定(讨论后可发起表决)。"
+            "⚠️ 表决是**多 agent 共识信号,不是正确性证明**;平票/弃权占多时不硬凑多数,"
+            "关键裁决(如 baseline waive)仍须 `ask_user` 走人工审批。",
             "- **可派活的成员**(下列职责是**用户在本会话为每个人指定的分工**,优先按此分派;"
             "标「未指定」的由你自行判断):" + members,
             "- **多阶段计划要靠 `need_continue` 自动推进**:`dispatch` 时,只要这一批**不是整个计划的最后一步**"
@@ -95,4 +100,37 @@ def build_orchestrator_protocol_layer(
         kind="orchestrator_protocol",
         content=content,
         meta={"agent_id": agent_id},
+    )
+
+
+def build_vote_result_directive(result: dict) -> str:
+    """The convener's post-vote turn directive (P0-2 vote 编排).
+
+    Hands the deterministic tally back to the orchestrator as a CONSENSUS SIGNAL
+    to act on — never as authorization. Critical decisions still require human
+    approval; ties / abstain-dominance must be escalated, not forced into a
+    majority. The structured ``result`` is the source of truth (archived to the
+    ledger); this only renders the directive text.
+    """
+    from polynoia.research.voting import format_result_markdown
+
+    if result.get("decided") and result.get("majority"):
+        action = (
+            f"评审团形成多数判定:**{result.get('majority')}**。这是共识信号,不是正确性证明。"
+            "请据此推进 findings 评审的下游动作(采纳/驳回该结论、裁决矛盾、或判定指标是否达标),"
+            "并**抽查少数意见与弃权理由**是否点出了你忽略的证据缺口。"
+        )
+    else:
+        action = (
+            "评审团**未形成多数**(平票 / 弃权占多 / 有效票不足)。不要硬凑结论。"
+            "请向用户说明分歧点,必要时补充评审或**调用 `ask_user` 请用户裁决**。"
+        )
+    return (
+        "# 评审表决已统计(平台确定性 tally,非 LLM 再聚合)\n"
+        + format_result_markdown(result)
+        + "\n\n# 你的收尾(共识信号 → 行动,不是授权)\n"
+        + action
+        + "\n- ⚠️ 关键裁决(如 baseline waive、是否采纳有争议的结论)**仍须人工审批**:"
+        "用 `ask_user` 让用户拍板,表决结果只作参考,绝不替用户决定。"
+        "\n- 用 1-3 句话向用户汇报判定与少数意见,不要再发起 vote/discuss,不要重复实现细节。"
     )

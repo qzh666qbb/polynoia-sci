@@ -77,12 +77,14 @@ class ConversationRuntime:
       agent_discussion  ← _conv_agent_discussion f"{conv}:{agent}" → current discussion_id
       continue_phases   ← _conv_continue_phases conv_id → consecutive auto-advance count
       pending_discussions←_pending_discussions  conv_id → [discuss batches]
+      pending_votes     ← _pending_votes        conv_id → [vote convene batches]
       pending_asks      ← _pending_asks         ask_id → answer | None
       ask_conv          ← _ask_conv             ask_id → conv_id
       agent_tasks       ← _conv_agent_tasks     conv_id → agent_id → Task (abort/status handle)
       agent_locks       ← _conv_agent_locks     conv_id → agent_id → Lock
       bursts            ← _conv_bursts          conv_id → tp_id → burst reg  🔴 CHARTER §2
       discussions       ← _conv_discussions     conv_id → active discussion reg
+      votes             ← _conv_votes           conv_id → active vote reg (ballots)
       inflight          ← _conv_inflight        conv_id → {live turn tasks} (strong refs)
       tool_activity     ← _conv_tool_activity   conv_id → loop.time() of last terminal activity
       dispatchers       ← _conv_dispatchers     conv_id → {dispatcher tasks}
@@ -96,12 +98,14 @@ class ConversationRuntime:
     agent_discussion: dict[str, str] = field(default_factory=dict)
     continue_phases: dict[str, int] = field(default_factory=dict)
     pending_discussions: dict[str, list[dict]] = field(default_factory=dict)
+    pending_votes: dict[str, list[dict]] = field(default_factory=dict)
     pending_asks: dict[str, str | None] = field(default_factory=dict)
     ask_conv: dict[str, str] = field(default_factory=dict)
     agent_tasks: dict[str, dict[str, asyncio.Task]] = field(default_factory=dict)
     agent_locks: dict[str, dict[str, asyncio.Lock]] = field(default_factory=dict)
     bursts: dict[str, dict[str, dict]] = field(default_factory=dict)
     discussions: dict[str, dict] = field(default_factory=dict)
+    votes: dict[str, dict] = field(default_factory=dict)
     inflight: dict[str, set[asyncio.Task]] = field(default_factory=dict)
     tool_activity: dict[str, float] = field(default_factory=dict)
     dispatchers: dict[str, set[asyncio.Task]] = field(default_factory=dict)
@@ -190,6 +194,8 @@ class ConversationRuntime:
         self.pending_dispatches.pop(conv_id, None)
         self.discussions.pop(conv_id, None)
         self.pending_discussions.pop(conv_id, None)
+        self.votes.pop(conv_id, None)
+        self.pending_votes.pop(conv_id, None)
         self.continue_phases.pop(conv_id, None)  # multi-phase auto-advance counter
         self.live.pop(conv_id, None)
         # ask_user state is keyed by ask_id (not conv_id). Safe to drop here: prune

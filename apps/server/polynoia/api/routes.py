@@ -150,6 +150,14 @@ _conv_continue_phases: dict[str, int] = RUNTIME.continue_phases
 # Keyed by conv_id; each entry is one `discuss` call's `{topic, participants}`.
 _pending_discussions: dict[str, list[dict]] = RUNTIME.pending_discussions
 
+# Pending REVIEW-PANEL votes recorded by the orchestrator-only `vote` MCP tool
+# during an in-flight turn (convergent sibling of `discuss`, but reuses dispatch's
+# PARALLEL burst so voters judge independently — no anchoring). Drained at the
+# orchestrator turn-end on the burst path with vote metadata; each voter submits a
+# structured ballot via `submit_ballot`, and the burst's last finisher tallies.
+# Keyed by conv_id; each entry is one `vote` call's `{question, voters, criteria}`.
+_pending_votes: dict[str, list[dict]] = RUNTIME.pending_votes
+
 # ⑥ Blocking ask_user: ask_id → answer text (None = still waiting). The
 # `ask_user` MCP tool registers an entry then polls it (suspending the agent's
 # turn); the frontend POSTs the answer to resolve it. poll_ask pops on delivery.
@@ -237,6 +245,12 @@ class _DrainResult(NamedTuple):
 # logical "current thread"). Module-level so it survives a client refresh, like
 # bursts. Created lazily on the first qualifying @mention spawn (or by `discuss`).
 _conv_discussions: dict[str, dict] = RUNTIME.discussions
+# conv_id → ONE active review-panel vote reg. reg = {vote_id, question, criteria,
+# panel:set[str], ballots:{voter→{verdict,reason,confidence}}, convener:str}. One
+# vote per conv at a time (like discussions). Module-level so it survives a client
+# refresh; ballots accumulate here as voters call `submit_ballot`, then the burst's
+# last finisher reads them, tallies deterministically, and archives to the ledger.
+_conv_votes: dict[str, dict] = RUNTIME.votes
 # Strong refs to EVERY live turn task (workers, follow-ups, summaries, orch). The
 # by-id `_conv_agent_tasks` map is last-writer-wins, so when two turns share an
 # agent_id (dup teammate in a batch, worker→chain-follow-up, orch turn vs its
@@ -1228,6 +1242,63 @@ async def continue_discussion(conv_id: str, body: dict):
     }
 
 
+@router.post("/api/conversations/{conv_id}/vote")
+async def record_vote(conv_id: str, body: dict):
+    """Record a `vote` MCP tool call from an orchestrator's in-flight turn.
+
+    Convergent sibling of ``record_discuss``: instead of an open-ended roundtable,
+    the orchestrator convenes a structured REVIEW PANEL. We stash
+    {question, voters, criteria, author} on ``_pending_votes``; the orchestrator's
+    ``run_adapter_turn`` drains it at turn-end on the PARALLEL burst path (voters
+    judge independently — no anchoring), each voter submits a structured ballot via
+    ``submit_ballot``, and the burst's last finisher tallies deterministically.
+    """
+    from polynoia.research.voting import MAX_PANEL, MIN_PANEL
+
+    question = (body.get("question") or "").strip()
+    voters = body.get("voters") or []
+    if not question:
+        raise HTTPException(status_code=400, detail="question is required")
+    if not isinstance(voters, list) or not (MIN_PANEL <= len(voters) <= MAX_PANEL):
+        raise HTTPException(
+            status_code=400,
+            detail=f"voters must list {MIN_PANEL}-{MAX_PANEL} teammates",
+        )
+    criteria = (body.get("criteria") or "").strip()
+    if len(criteria) > 4_000:
+        raise HTTPException(status_code=400, detail="criteria must be <= 4000 characters")
+    author = (body.get("author_agent_id") or "").strip()
+    # One active vote per conv (like discussions): never clobber a panel whose
+    # ballots are still accumulating, nor stack two panels in one turn.
+    if _conv_votes.get(conv_id) or _pending_votes.get(conv_id):
+        raise HTTPException(status_code=409, detail="a review panel vote is already active")
+    try:
+        async with SessionLocal() as _s:
+            _conv = await storage_repo.get_conversation(_s, conv_id)
+    except Exception:
+        _conv = None
+    if _conv is not None:
+        _others = [m for m in (_conv.members or []) if m not in ("you", author)]
+        if len(_others) < MIN_PANEL:
+            return {
+                "kind": "error",
+                "error": "评审表决需要至少两位可参与的队友——当前会话人数不足,无法发起表决。",
+            }
+    _pending_votes.setdefault(conv_id, []).append(
+        {
+            "question": question,
+            "voters": voters,
+            "criteria": criteria,
+            "author_agent_id": author,
+        }
+    )
+    return {
+        "kind": "voting",
+        "voters": voters,
+        "note": "评审团已召集,各评委将独立并行表决。你先停,票型统计会在后续轮里以表决结果卡片给出。",
+    }
+
+
 @router.post("/api/conversations/{conv_id}/ask")
 async def register_ask(conv_id: str, body: dict):
     """⑥ Register a blocking `ask_user` question, push it to the UI, return ask_id.
@@ -1658,6 +1729,47 @@ async def record_handoff_report(conv_id: str, body: dict, request: Request):
 async def reject_unauthenticated_handoff_report(conv_id: str, body: dict):
     del conv_id, body
     raise HTTPException(status_code=403, detail="report requires an internal MCP identity")
+
+
+@router.post("/api/internal/conversations/{conv_id}/vote/ballot")
+async def record_vote_ballot(conv_id: str, body: dict, request: Request):
+    """A voter's structured ballot, authenticated via the scoped MCP capability.
+
+    The `submit_ballot` MCP tool POSTs here mid-voter-turn. We authenticate the
+    voter (same口径 as the handoff report), confirm they belong to the convened
+    panel, validate the ballot structurally (``normalize_ballot`` — the anti-regex
+    boundary), and record it into the active panel reg. The burst's last finisher
+    reads all ballots and tallies deterministically; ballots are never exposed to
+    sibling voters (independent judgment, no anchoring).
+    """
+    from polynoia.api.conversations_routes import _require_internal_memory_actor
+    from polynoia.research.voting import normalize_ballot
+
+    voter = _require_internal_memory_actor(request, conv_id)
+    reg = _conv_votes.get(conv_id)
+    if not reg:
+        raise HTTPException(status_code=409, detail="no active review panel vote")
+    if voter not in reg.get("panel", set()):
+        raise HTTPException(status_code=403, detail="agent is not a panel voter")
+    ballot = normalize_ballot(voter, body)
+    if ballot is None:
+        raise HTTPException(
+            status_code=400,
+            detail="ballot needs verdict in {support,oppose,abstain} and a non-empty reason",
+        )
+    reg.setdefault("ballots", {})[voter] = ballot.as_dict()
+    return {
+        "kind": "ballot_recorded",
+        "voter": voter,
+        "verdict": ballot.verdict,
+        "note": "你的表决已记录(独立评审,不对外暴露他人票型)。评审团全部完成后将统计票型。",
+    }
+
+
+@router.post("/api/conversations/{conv_id}/vote/ballot")
+async def reject_unauthenticated_vote_ballot(conv_id: str, body: dict):
+    del conv_id, body
+    raise HTTPException(status_code=403, detail="submit_ballot requires an internal MCP identity")
 
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB per file

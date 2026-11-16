@@ -37,7 +37,8 @@ from polynoia.tool_policy import (
 # the private sets that silently widens a tier is caught here) ────────────────
 MUTATE = {"write", "edit"}
 SHELL = {"bash", "run_background", "wait"}
-ORCHESTRATE = {"dispatch", "discuss", "continue_discussion"}
+# vote convenes a review panel (sub-delegation) → orchestrator-only, like dispatch.
+ORCHESTRATE = {"dispatch", "discuss", "continue_discussion", "vote"}
 RESOLVE = {"resolve_conflict"}
 DELIVER = {"present"}
 RETRIEVE = {"read", "grep", "glob"}
@@ -47,7 +48,8 @@ LITERATURE = {"search_literature", "verify_citations", "search_papers"}
 METRICS = {"check_metrics"}
 # Read-only benchmark-task catalog — selection advice for everyone.
 BENCH = {"search_benchmarks"}
-WORKER = {"report", "request_project_access"}
+# submit_ballot casts a review-panel verdict → a worker hand-off like report.
+WORKER = {"report", "request_project_access", "submit_ballot"}
 # compute budget (spec 19.2): freezing the ceiling is orchestrator-only; reading
 # status/ledger is read-only and rides the builder tier (incl. group workers).
 BUDGET_WRITE = {"set_budget"}
@@ -357,6 +359,34 @@ def test_search_benchmarks_is_read_only_for_every_role():
     task remains a human decision — the tool itself mutates nothing."""
     holders = {role for role in ROLE_TOOLS if "search_benchmarks" in ROLE_TOOLS[role]}
     assert holders == {"orchestrator", "generalist", "group_member"}
+
+
+def test_vote_is_orchestrator_only():
+    """Convening a review panel (vote) is sub-delegation: it spawns a parallel
+    burst of voter lanes, exactly like dispatch/discuss. ONLY the orchestrator
+    may convene — a worker or solo builder reaching vote could spawn a panel it
+    can't coordinate. Pin the holder set; the convener must not also be a voter
+    (see test_submit_ballot_is_worker_handoff_not_orchestrator)."""
+    holders = {role for role in ROLE_TOOLS if "vote" in ROLE_TOOLS[role]}
+    assert holders == {"orchestrator"}, (
+        f"vote leaked to non-orchestrator roles: {holders - {'orchestrator'}}"
+    )
+    assert "vote" not in _names("group_member")
+    assert "vote" not in _names("generalist")
+
+
+def test_submit_ballot_is_worker_handoff_not_orchestrator():
+    """Casting a ballot (submit_ballot) is a worker hand-off like report: the
+    dispatched panel voters (group_member) and solo builders (generalist) cast
+    verdicts. The orchestrator CONSUMES the tally and does NOT vote itself —
+    keeping the convener out of the panel avoids anchoring its own reviewers.
+    Pin both directions: workers have it, the orchestrator does not."""
+    holders = {role for role in ROLE_TOOLS if "submit_ballot" in ROLE_TOOLS[role]}
+    assert holders == {"generalist", "group_member"}, (
+        f"submit_ballot holders drifted: {holders}"
+    )
+    assert "submit_ballot" not in _names("orchestrator")
+    assert "submit_ballot" in _names("group_member")
 
 
 # ── (8) Runtime downgrade wiring (tool_policy → ROLE_TOOLS) ───────────────────

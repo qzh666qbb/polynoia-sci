@@ -1719,6 +1719,144 @@ class _ContinueDiscussionTool(_ToolBase):
         )
 
 
+class _VoteTool(_ToolBase):
+    name = "vote"
+    description = (
+        "Convene a structured REVIEW PANEL vote among teammates — the convergent "
+        "sibling of `discuss`. Use it when a findings review needs a DECISION "
+        "(is the evidence sufficient? how to resolve a contradiction? does a "
+        "metric meet its contract?) rather than open-ended discussion. Each voter "
+        "judges INDEPENDENTLY and in parallel (they do NOT see each other's "
+        "ballots) and submits a structured {verdict, reason, confidence} via "
+        "`submit_ballot`. The platform tallies deterministically: majority + "
+        "minority opinions + abstentions are archived to the ledger.\n\n"
+        "Give a `question` and 2-5 `voters` (teammate display names — pick review "
+        "roles such as 审稿人 / 实验数据分析师). This call returns immediately; "
+        "after calling it STOP and let the panel vote — the tally appears as a "
+        "vote-result card in a later turn.\n\n"
+        "⚠️ HONEST SCOPE: a panel vote is a MULTI-AGENT CONSENSUS SIGNAL, not a "
+        "correctness proof. Ties / abstain-dominance are surfaced explicitly, "
+        "never forced into a majority. Critical decisions (e.g. waiving a "
+        "baseline) STILL require human approval — a vote is never authorization.\n\n"
+        "PLAIN PROSE for `question`/`criteria`; do not embed quoted JSON."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "question": {
+                "type": "string",
+                "description": "The decision the panel must judge (plain prose).",
+            },
+            "voters": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 5,
+                "description": "2-5 teammate display names who vote independently.",
+                "items": {"type": "string", "description": "Teammate display name"},
+            },
+            "criteria": {
+                "type": "string",
+                "maxLength": 4000,
+                "description": (
+                    "(optional) What to weigh: evidence sufficiency, metric "
+                    "contract, contradiction resolution. Plain prose."
+                ),
+            },
+        },
+        "required": ["question", "voters"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        question = str(args.get("question") or "").strip()
+        voters = args.get("voters") or []
+        if not question:
+            return {"kind": "error", "error": "question is required"}
+        if not isinstance(voters, list) or not (2 <= len(voters) <= 5):
+            return {"kind": "error", "error": "voters must list 2-5 teammates"}
+        criteria = str(args.get("criteria") or "").strip()
+        if len(criteria) > 4_000:
+            return {"kind": "error", "error": "criteria must be <= 4000 characters"}
+        caller = ctx.turn_agent_id or ctx.agent_id
+        ctx.append_audit(
+            "agent.vote",
+            {"caller": caller, "voters": [v for v in voters if isinstance(v, str)]},
+        )
+        return await _callback_server(
+            f"/api/conversations/{ctx.conv_id}/vote",
+            json={
+                "question": question,
+                "voters": voters,
+                "criteria": criteria,
+                "author_agent_id": caller,
+            },
+            label="vote",
+        )
+
+
+class _SubmitBallotTool(_ToolBase):
+    name = "submit_ballot"
+    description = (
+        "Submit YOUR independent vote in an active review panel (convened by "
+        "`vote`). Call it ONCE at the end of your voter turn with your honest "
+        "judgment. Judge on the evidence/criteria alone — you have NOT seen the "
+        "other voters' ballots, so do not guess or anchor to them.\n\n"
+        "verdict: 'support' (the claim/decision holds), 'oppose' (it does not), or "
+        "'abstain' (insufficient evidence to judge — an honest abstain beats a "
+        "forced vote). reason: your justification (archived verbatim, minority "
+        "opinions included). confidence: optional 0..1 self-rated certainty. "
+        "Remember: this is a consensus signal, not a correctness proof."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "verdict": {
+                "type": "string",
+                "enum": ["support", "oppose", "abstain"],
+                "description": "Your independent judgment.",
+            },
+            "reason": {
+                "type": "string",
+                "maxLength": 2000,
+                "description": "Why you vote this way (archived, minority included).",
+            },
+            "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "(optional) Self-rated certainty 0..1.",
+            },
+        },
+        "required": ["verdict", "reason"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research.voting import normalize_ballot
+
+        voter = ctx.turn_agent_id or ctx.agent_id
+        # Structured validation at the tool/adapter boundary (the anti-regex
+        # piece): an invalid verdict/reason is rejected here, never scraped from
+        # free text nor coerced into a vote.
+        ballot = normalize_ballot(voter, args)
+        if ballot is None:
+            return {
+                "kind": "error",
+                "error": (
+                    "ballot needs verdict in {support,oppose,abstain} "
+                    "and a non-empty reason"
+                ),
+            }
+        ctx.append_audit("handoff.ballot", {"author": voter, "verdict": ballot.verdict})
+        return await _callback_server(
+            f"/api/internal/conversations/{ctx.conv_id}/vote/ballot",
+            json={
+                "verdict": ballot.verdict,
+                "reason": ballot.reason,
+                "confidence": ballot.confidence,
+            },
+            label="submit_ballot",
+        )
+
+
 class _RememberTool(_ToolBase):
     name = "remember"
     description = (
@@ -3240,6 +3378,8 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _DispatchTool,
         _DiscussTool,
         _ContinueDiscussionTool,
+        _VoteTool,
+        _SubmitBallotTool,
         _RememberTool,
         _RecallTool,
         _CheckMetricsTool,
@@ -3286,9 +3426,9 @@ _REMEMBER = {"remember"}  # WRITE shared memory (ADR-014)
 _ASK = {"ask_user"}  # block + ask the user a question
 _MUTATE = {"write", "edit"}  # file-mutation: full write + targeted edit
 _SHELL = {"bash", "run_background", "wait"}  # shell: run + background jobs
-_WORKER = {"report", "request_project_access"}  # worker hand-off: verdict + join-project ask
+_WORKER = {"report", "request_project_access", "submit_ballot"}  # worker hand-off: verdict + join-project ask + review-panel ballot
 # delegate to teammates. Orchestrator-only — workers don't sub-delegate.
-_ORCHESTRATE = {"dispatch", "discuss", "continue_discussion"}
+_ORCHESTRATE = {"dispatch", "discuss", "continue_discussion", "vote"}
 # research-stage hint (memory-injection bias). A coordination decision made at
 # human-confirmed stage handoffs: orchestrator + solo builder, NOT group workers
 # (same stance as _TEMPLATES_WRITE).

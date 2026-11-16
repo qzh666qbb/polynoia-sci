@@ -869,6 +869,29 @@ def _seed_registry() -> None:
             ordering_key="conv_id",
             allowed_consumers=("MediationService", "UI", "Benchmark"),
         ),
+        # CogitoAgent P0-2: findings-review panel consensus (structured tally).
+        # A multi-agent consensus SIGNAL, never a correctness proof; never gates.
+        # Minority opinions + abstentions + missing voters are archived verbatim.
+        EventSpec(
+            event_type="runtime.vote_tallied",
+            owner=Owner.RUNTIME,
+            schema_version=1,
+            payload_schema={
+                "conv_id": "str",
+                "vote_id": "str",
+                "question": "str",
+                "panel_size": "int",
+                "valid_count": "int",
+                "counts": "dict",
+                "majority": "str",
+                "decided": "bool",
+                "tie": "bool",
+                "consensus_label": "str",
+            },
+            sensitivity=Sensitivity.INTERNAL,
+            ordering_key="conv_id",
+            allowed_consumers=("RuntimeCoordinator", "UI", "Benchmark"),
+        ),
         # ── U6 Jarvis Checkpoint (§15.4, §16, §17.2, §30 U6) ──
         EventSpec(
             event_type="guidance.requested",

@@ -978,3 +978,79 @@ async def test_save_template_create_via_post(ctx, monkeypatch) -> None:
     monkeypatch.setattr(tools_module, "_callback_server", never)
     out = await TOOL_REGISTRY["save_template"].execute(ctx, {"profile_json": {}})
     assert out["kind"] == "error"
+
+
+# ── vote / submit_ballot (CogitoAgent P0-2 review panel) ─────────────
+
+
+@pytest.mark.asyncio
+async def test_vote_tool_forwards_and_validates(ctx, monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def callback(path, **kwargs):
+        calls.append({"path": path, **kwargs})
+        return {"kind": "voting", "voters": kwargs["json"]["voters"]}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["vote"].execute(
+        ctx,
+        {"question": "证据是否充分?", "voters": ["审稿人", "实验数据分析师"], "criteria": "看官方验证集"},
+    )
+    assert out["kind"] == "voting"
+    assert calls[0]["path"] == "/api/conversations/conv_test/vote"
+    assert calls[0]["json"]["question"] == "证据是否充分?"
+    assert calls[0]["json"]["voters"] == ["审稿人", "实验数据分析师"]
+    assert calls[0]["json"]["criteria"] == "看官方验证集"
+    assert calls[0]["json"]["author_agent_id"] == "test-agent"
+
+    # Invalid inputs fail BEFORE any callback (panel cap 2-5, question required).
+    async def never(*_a, **_k):
+        raise AssertionError("invalid vote must fail before any callback")
+
+    monkeypatch.setattr(tools_module, "_callback_server", never)
+    assert (await TOOL_REGISTRY["vote"].execute(ctx, {"question": "  ", "voters": ["a", "b"]}))["kind"] == "error"
+    assert (await TOOL_REGISTRY["vote"].execute(ctx, {"question": "q", "voters": ["a"]}))["kind"] == "error"
+    assert (await TOOL_REGISTRY["vote"].execute(ctx, {"question": "q", "voters": ["a", "b", "c", "d", "e", "f"]}))["kind"] == "error"
+    assert (await TOOL_REGISTRY["vote"].execute(ctx, {"question": "q", "voters": "ab"}))["kind"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_submit_ballot_tool_structured_validation(ctx, monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def callback(path, **kwargs):
+        calls.append({"path": path, **kwargs})
+        return {"kind": "ballot_recorded", "verdict": kwargs["json"]["verdict"]}
+
+    monkeypatch.setattr(tools_module, "_callback_server", callback)
+    out = await TOOL_REGISTRY["submit_ballot"].execute(
+        ctx, {"verdict": "support", "reason": "官方验证集下可复现", "confidence": 0.9}
+    )
+    assert out["kind"] == "ballot_recorded"
+    assert calls[0]["path"] == "/api/internal/conversations/conv_test/vote/ballot"
+    assert calls[0]["json"] == {
+        "verdict": "support",
+        "reason": "官方验证集下可复现",
+        "confidence": 0.9,
+    }
+
+    # Confidence is auxiliary: clamped, and a bad value never invalidates the ballot.
+    calls.clear()
+    await TOOL_REGISTRY["submit_ballot"].execute(
+        ctx, {"verdict": "oppose", "reason": "baseline 未对齐", "confidence": 5}
+    )
+    assert calls[0]["json"]["confidence"] == 1.0
+    calls.clear()
+    await TOOL_REGISTRY["submit_ballot"].execute(
+        ctx, {"verdict": "abstain", "reason": "证据不足", "confidence": "high"}
+    )
+    assert calls[0]["json"]["confidence"] is None
+
+    # Invalid verdict / missing reason → rejected at the tool boundary, no callback.
+    async def never(*_a, **_k):
+        raise AssertionError("invalid ballot must fail before any callback")
+
+    monkeypatch.setattr(tools_module, "_callback_server", never)
+    assert (await TOOL_REGISTRY["submit_ballot"].execute(ctx, {"verdict": "maybe", "reason": "x"}))["kind"] == "error"
+    assert (await TOOL_REGISTRY["submit_ballot"].execute(ctx, {"verdict": "support"}))["kind"] == "error"
+    assert (await TOOL_REGISTRY["submit_ballot"].execute(ctx, {"verdict": "support", "reason": "  "}))["kind"] == "error"

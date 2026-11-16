@@ -58,6 +58,7 @@ from polynoia.api.routes import (
     _conv_has_open_ask,
     _conv_inflight,
     _conv_tool_activity,
+    _conv_votes,
     _DrainResult,
     _effective_mention_routing_text,
     _error_text_from_chunk,
@@ -76,6 +77,7 @@ from polynoia.api.routes import (
     _parse_mentions,
     _pending_discussions,
     _pending_dispatches,
+    _pending_votes,
     _persist_and_emit_error,
     _phase_from_chunk,
     _recover_leaked_dispatch,
@@ -635,6 +637,12 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
             + "}\n\n"
         )
         if is_last:
+            # A review-panel vote reuses the parallel burst primitive but settles
+            # by TALLY, not merge: voters judge independently and submit structured
+            # ballots (no files to merge). Branch before any merge/wrap-up logic.
+            if reg.get("vote"):
+                await _settle_vote(tp_id, reg)
+                return
             log.info("burst %s: last task landed → merge", tp_id)
             # Merge first + capture what landed, so we can decide whether the
             # orchestrator's wrap-up is even needed (merge must not block it).
@@ -810,6 +818,90 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                     suppress_dispatch=not _allow_dispatch,
                 ),
             )
+
+    async def _settle_vote(tp_id: str, reg: dict) -> None:
+        """Tally a finished review-panel vote (the burst's last voter landed).
+
+        Reads the structured ballots accumulated in ``_conv_votes[conv_id]``,
+        tallies deterministically (research.voting — no LLM re-aggregation, no
+        regex), archives counts/reasons/minority to the Runtime Ledger via the
+        recorder bypass (never gates business), presents the result honestly
+        (majority + minority + abstentions + missing, labeled a consensus signal
+        NOT a correctness proof), then hands it to the convener to act on.
+        Critical decisions still require human approval downstream.
+        """
+        from polynoia.context.orchestrator import build_vote_result_directive
+        from polynoia.research import voting
+        from polynoia.runtime import recorder
+
+        # Pop first so a late ballot POST sees "no active panel" (409) rather than
+        # mutating a closed tally; mark_and_claim_last already guarantees one settle.
+        vote_reg = _conv_votes.pop(conv_id, None) or {}
+        vote_id = vote_reg.get("vote_id") or reg.get("vote_id") or tp_id
+        question = vote_reg.get("question") or reg.get("question") or ""
+        panel = sorted(vote_reg.get("panel") or set())
+        ballots = []
+        for voter, raw in (vote_reg.get("ballots") or {}).items():
+            nb = voting.normalize_ballot(voter, raw)
+            if nb is not None:
+                ballots.append(nb)
+        result = voting.tally(ballots, question=question, panel_voters=panel)
+        result["vote_id"] = vote_id
+        # Ledger archival via the bypass (kill-switch + swallow): a recording
+        # failure must never break the settlement the user is waiting on.
+        await recorder.observe_vote_tallied(conv_id=conv_id, vote_id=vote_id, result=result)
+        convener = reg.get("orch") or vote_reg.get("convener") or "system"
+        _convener_turn_id = reg.get("convener_turn_id")
+        result_id = f"vote-result-{uuid.uuid4().hex[:10]}"
+        result_payload = {
+            "kind": "text",
+            "body": [{"t": "p", "c": voting.format_result_markdown(result)}],
+            "turn_id": _convener_turn_id,
+            # Structured tally rides along for future UI enrichment + refresh-safe
+            # rehydration; the Markdown body is what the existing text card renders.
+            "vote_result": result,
+        }
+        async with SessionLocal() as _db:
+            await storage_repo.append_message(
+                _db,
+                conv_id=conv_id,
+                sender_id=convener,
+                payload=result_payload,
+                msg_id=result_id,
+            )
+            await _db.commit()
+        await emit(
+            encode_polynoia_card(
+                "text",
+                result_payload,
+                result_id,
+                sender_id=convener,
+                sender_label=convener,
+                turn_id=_convener_turn_id,
+            )
+        )
+        log.info(
+            "vote %s settled: conv=%s panel=%d valid=%d majority=%s decided=%s",
+            vote_id,
+            conv_id,
+            len(panel),
+            result["valid_count"],
+            result["majority"],
+            result["decided"],
+        )
+        # Hand the consensus signal to the convener to act on (verify findings,
+        # resolve the contradiction, or escalate to the human). NOT authorization.
+        _spawn_turn(
+            conv_id,
+            convener,
+            run_adapter_turn(
+                convener,
+                build_vote_result_directive(result),
+                depth=1,
+                parent_agent_id=None,
+                suppress_dispatch=True,
+            ),
+        )
 
     # ── Discussion (free-form @mention) lifecycle ──────────────────
     # A discussion session is one entry in `_conv_discussions[conv_id]` (created
@@ -3175,6 +3267,198 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                             turn_id_override=worker_turn_id,
                             burst_card_id=tp_id,
                             burst_task_id=task_id,
+                        ),
+                    )
+
+            # Drain `vote` batches — orchestrator-convened REVIEW PANEL (the
+            # convergent sibling of discuss). Reuses dispatch's PARALLEL burst so
+            # each voter judges INDEPENDENTLY (no anchoring): they submit a
+            # structured ballot via `submit_ballot`, and the burst's last finisher
+            # tallies deterministically (_settle_vote). No files to merge.
+            from polynoia.research.voting import MAX_PANEL, MIN_PANEL
+
+            _vote_batches = (
+                []
+                if (suppress_dispatch or burst_task_id is not None)
+                else _pending_votes.pop(conv_id, [])
+            )
+            for _vb in _vote_batches[:1]:  # one active panel per conv
+                if _conv_votes.get(conv_id):
+                    break  # a panel is already accumulating ballots
+                _question = (_vb.get("question") or "").strip()
+                _criteria = (_vb.get("criteria") or "").strip()
+                _voters_resolved: list[tuple[str, str]] = []  # (agent_id, display)
+                _seen_vids: set[str] = set()
+                for _nm in (_vb.get("voters") or [])[:MAX_PANEL]:
+                    _tok = str(_nm or "").strip().lstrip("@")
+                    _vid = resolver.get(_tok) or resolver.get(_tok.lower())
+                    if not _vid or _vid in ("you", agent_id) or _vid in _seen_vids:
+                        continue
+                    _su = _agent_setup_by_id.get(_vid)
+                    if _su and _su.adapter_id:
+                        _seen_vids.add(_vid)
+                        _voters_resolved.append((_vid, _tok or _vid))
+                if not _question or len(_voters_resolved) < MIN_PANEL:
+                    # record_vote returned success synchronously and told the model
+                    # to STOP and await a tally — a silent skip strands it. Fail loud
+                    # (same stance as the discuss no-op): surface a system note.
+                    log.warning(
+                        "vote drain no-op: conv=%s question=%r resolved=%d (<%d)",
+                        conv_id,
+                        _question,
+                        len(_voters_resolved),
+                        MIN_PANEL,
+                    )
+                    _vnoop_id = f"sys-vote-noop-{uuid.uuid4().hex[:8]}"
+                    _vnoop_payload = _stamp_turn(
+                        {
+                            "kind": "text",
+                            "body": [
+                                {
+                                    "t": "p",
+                                    "c": (
+                                        "⚠️ 评审表决未能发起:指定的评委解析后不足两位"
+                                        "(可能是名字拼写/重名/未接入适配器)。请不要再发起表决,"
+                                        "直接安排评审工作或向用户说明缺什么。"
+                                    ),
+                                }
+                            ],
+                        }
+                    )
+                    async with SessionLocal() as _vndb:
+                        await storage_repo.append_message(
+                            _vndb,
+                            conv_id=conv_id,
+                            sender_id="system",
+                            payload=_vnoop_payload,
+                            msg_id=_vnoop_id,
+                        )
+                        await _vndb.commit()
+                    await emit(
+                        encode_polynoia_card(
+                            "text", _vnoop_payload, _vnoop_id, sender_id="system"
+                        )
+                    )
+                    continue
+                _vote_id = f"vote-{uuid.uuid4().hex[:10]}"
+                _v_spawn: list[tuple[str, str, str]] = []
+                _v_tasks: list[dict] = []
+                for _vid, _vname in _voters_resolved:
+                    _v_task_id = f"t-{uuid.uuid4().hex[:8]}"
+                    _voter_turn_id = f"turn-{uuid.uuid4().hex[:12]}"
+                    _v_spawn.append((_vid, _v_task_id, _voter_turn_id))
+                    _v_tasks.append(
+                        {
+                            "id": _v_task_id,
+                            "state": "run",
+                            "agent": _vid,
+                            "turn_id": _voter_turn_id,
+                            "label": _vname[:120],
+                            "note": None,
+                            "context_refs": [],
+                            "retry_count": 0,
+                        }
+                    )
+                _vp = _stamp_turn(
+                    {
+                        "kind": "tasks",
+                        "title": "评审表决",
+                        "tasks": _v_tasks,
+                        "vote_id": _vote_id,
+                        "question": _question,
+                    }
+                )
+                _v_tp_id = f"tasks-{uuid.uuid4().hex[:10]}"
+                await emit(
+                    encode_polynoia_card(
+                        "tasks",
+                        _vp,
+                        _v_tp_id,
+                        sender_id=agent_id,
+                        sender_label=agent_id,
+                        turn_id=turn_id,
+                    )
+                )
+                async with SessionLocal() as _vdb:
+                    await storage_repo.append_message(
+                        _vdb,
+                        conv_id=conv_id,
+                        sender_id=agent_id,
+                        payload=_vp,
+                        msg_id=_v_tp_id,
+                    )
+                    await _vdb.commit()
+                # Open the panel reg BEFORE spawning so ballots can land as voters
+                # run. panel = resolved agent ids (the ballot endpoint auths against
+                # this set); ballots accumulate via submit_ballot, tallied at settle.
+                _conv_votes[conv_id] = {
+                    "vote_id": _vote_id,
+                    "question": _question,
+                    "criteria": _criteria,
+                    "panel": set(_seen_vids),
+                    "ballots": {},
+                    "convener": agent_id,
+                }
+                burst_registry[_v_tp_id] = {
+                    "payload": _vp,
+                    "pending": {t["id"] for t in _v_tasks},
+                    "orch": agent_id,
+                    # No merge for a vote: voters produce ballots, not files.
+                    "workspace_id": None,
+                    "contract": "",
+                    "need_continue": False,
+                    "vote": True,
+                    "vote_id": _vote_id,
+                    "question": _question,
+                    "convener_turn_id": turn_id,
+                }
+                _burst_started = True
+                _vote_commit_sha = await _workspace_head_for_conv(conv_id)
+                for _vid, _v_task_id, _voter_turn_id in _v_spawn:
+                    await storage_repo.record_conversation_event(
+                        conv_id=conv_id,
+                        event_type="task/dispatched",
+                        turn_id=turn_id,
+                        actor_id=agent_id,
+                        task_id=_v_task_id,
+                        commit_sha=_vote_commit_sha,
+                        payload={
+                            "agent_id": _vid,
+                            "worker_turn_id": _voter_turn_id,
+                            "vote_id": _vote_id,
+                            "label": "评审表决",
+                        },
+                    )
+                    if depth + 1 >= _MAX_MENTION_CHAIN_DEPTH:
+                        with contextlib.suppress(Exception):
+                            await _mark_burst_task(_v_tp_id, _v_task_id, "failed")
+                        continue
+                    await emit_chain_link(caller=agent_id, callee=_vid, depth=depth + 1)
+                    _voter_text = (
+                        "# 评审表决(独立判断 — 你看不到其他评委的票)\n"
+                        f"议题:{_question}\n"
+                        + (f"评审标准:{_criteria}\n" if _criteria else "")
+                        + "\n你是本次评审团的独立评委。请**只依据证据与标准**判断,不要臆测或迎合他人。\n"
+                        "步骤:① 用 `recall` 查共享记忆里的相关 findings/证据,必要时 `read` 抽查产物/数据;"
+                        "② 形成你自己的判断;③ **调用一次 `submit_ballot`** 提交结构化表决:"
+                        "verdict(support=结论成立 / oppose=不成立 / abstain=证据不足无法判断)、"
+                        "reason(你的理由,会原样留档,少数意见也保留)、confidence(可选 0..1 自评确定度)。\n"
+                        "⚠️ 证据不足时**诚实投 abstain**,好过被迫表态。这是共识信号,不是正确性证明;"
+                        "关键裁决仍由人工审批。不要 dispatch/discuss,不要替其他评委投票,提交后即停。"
+                    )
+                    _spawn_turn(
+                        conv_id,
+                        _vid,
+                        run_adapter_turn(
+                            _vid,
+                            _voter_text,
+                            depth=depth + 1,
+                            parent_agent_id=agent_id,
+                            parent_turn_id=turn_id,
+                            turn_id_override=_voter_turn_id,
+                            burst_card_id=_v_tp_id,
+                            burst_task_id=_v_task_id,
+                            suppress_dispatch=True,
                         ),
                     )
 

@@ -292,6 +292,42 @@ async def observe_cost_signal(*, conv_id: str, signal: dict[str, Any]) -> None:
 
 
 @_isolated
+async def observe_vote_tallied(
+    *, conv_id: str, vote_id: str, result: dict[str, Any]
+) -> None:
+    """Bypass-record a findings-review panel consensus (CogitoAgent P0-2).
+
+    A multi-agent consensus SIGNAL, never a correctness proof, and never a gate.
+    Idempotent per (conv, vote_id) so re-settling a burst does not duplicate the
+    ledger fact. The full result (counts, minority reasons, abstentions, missing
+    voters, consensus_label) is archived verbatim for audit / offline benchmark.
+    """
+    from polynoia.runtime.coordinator import EventStore
+    from polynoia.runtime.events import EventEnvelope
+    from polynoia.storage.db import SessionLocal
+
+    payload = dict(result)
+    payload["conv_id"] = conv_id
+    payload["vote_id"] = vote_id
+    async with SessionLocal() as session:
+        await EventStore().append(
+            session,
+            EventEnvelope(
+                event_type="runtime.vote_tallied",
+                aggregate_type="conversation",
+                aggregate_id=conv_id,
+                aggregate_seq=0,
+                actor_principal_id=DEFAULT_LOCAL_HUMAN_PRINCIPAL_ID,
+                correlation_id=conv_id,
+                idempotency_key=f"vote_tally:{conv_id}:{vote_id}",
+                payload=payload,
+            ),
+            conv_id=conv_id,
+        )
+        await session.commit()
+
+
+@_isolated
 async def observe_ask_answered(
     *, conv_id: str, ask_id: str, answer: str, principal_id: str | None = None
 ) -> None:
