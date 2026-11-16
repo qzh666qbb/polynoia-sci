@@ -10,10 +10,13 @@ vi.mock("../../store", () => ({
 import {
 	ContractStatusCard,
 	DataPanelEmptyState,
+	SchemaCard,
 	UploadHealthCard,
 } from "./DataPanel";
 import {
+	isSchemaFile,
 	parseMetricContract,
+	parseSchemaArtifact,
 	parseSheetRows,
 	summarizeSheet,
 } from "./dataPanelUtils";
@@ -248,5 +251,204 @@ describe("DataPanel · upload health card", () => {
 		);
 		expect(html).toContain("解析失败");
 		expect(html).toContain("413");
+	});
+});
+
+describe("dataPanelUtils · schema artifact parsing (pure)", () => {
+	const report = {
+		row_count: 3,
+		columns: [
+			{
+				name: "id",
+				type: "string",
+				nullable: false,
+				null_count: 0,
+				distinct_count: 3,
+				pk_candidate: true,
+				fingerprint: "integer",
+			},
+			{
+				name: "x",
+				type: "number",
+				nullable: true,
+				null_count: 1,
+				distinct_count: 2,
+				pk_candidate: false,
+				fingerprint: null,
+			},
+		],
+		primary_key_candidates: ["id"],
+		functional_dependencies: [{ determinant: ["id"], dependent: "x" }],
+		correlations: [],
+	};
+
+	it("unwraps the infer_schema tool result and keeps candidate fields", () => {
+		const s = parseSchemaArtifact(
+			JSON.stringify({ kind: "schema", schema: report }),
+		);
+		expect(s.ok).toBe(true);
+		expect(s.rowCount).toBe(3);
+		expect(s.columns.map((c) => c.name)).toEqual(["id", "x"]);
+		expect(s.columns[0].type).toBe("string"); // leading-zero id stays text
+		expect(s.columns[0].fingerprint).toBe("integer");
+		expect(s.columns[0].pkCandidate).toBe(true);
+		expect(s.columns[1].nullable).toBe(true);
+		expect(s.columns[1].nullCount).toBe(1);
+		expect(s.primaryKeyCandidates).toEqual(["id"]);
+		expect(s.fdCount).toBe(1);
+		expect(s.correlationCount).toBe(0);
+		expect(s.drift).toBeNull();
+	});
+
+	it("accepts a bare schema report too", () => {
+		const s = parseSchemaArtifact(JSON.stringify(report));
+		expect(s.ok).toBe(true);
+		expect(s.columns).toHaveLength(2);
+	});
+
+	it("parses advisory drift from the wrapper with graded counts", () => {
+		const s = parseSchemaArtifact(
+			JSON.stringify({
+				kind: "schema",
+				schema: report,
+				drift: {
+					ok: false,
+					error_count: 1,
+					warning_count: 1,
+					info_count: 1,
+					issues: [
+						{
+							kind: "type_changed",
+							severity: "error",
+							column: "x",
+							message: "integer -> number",
+						},
+						{
+							kind: "column_added",
+							severity: "info",
+							column: "y",
+							message: "new column",
+						},
+					],
+				},
+			}),
+		);
+		expect(s.drift).not.toBeNull();
+		expect(s.drift?.ok).toBe(false);
+		expect(s.drift?.errorCount).toBe(1);
+		expect(s.drift?.warningCount).toBe(1);
+		expect(s.drift?.infoCount).toBe(1);
+		expect(s.drift?.issues[0].severity).toBe("error");
+		expect(s.drift?.issues[0].column).toBe("x");
+	});
+
+	it("invalid JSON is an explicit error, never a fabricated schema", () => {
+		const s = parseSchemaArtifact("{not json");
+		expect(s.ok).toBe(false);
+		expect(s.error).toBeTruthy();
+		expect(s.columns).toEqual([]);
+	});
+
+	it("non-object JSON is rejected", () => {
+		expect(parseSchemaArtifact("[1,2]").ok).toBe(false);
+	});
+
+	it("a JSON Schema projection (no columns list) is rejected honestly", () => {
+		const s = parseSchemaArtifact(
+			JSON.stringify({
+				type: "object",
+				properties: { x: { type: "integer" } },
+			}),
+		);
+		expect(s.ok).toBe(false);
+		expect(s.error).toContain("columns");
+	});
+
+	it("isSchemaFile matches schema reports, not other analysis JSON", () => {
+		expect(isSchemaFile("schema.json")).toBe(true);
+		expect(isSchemaFile("schema-v2.json")).toBe(true);
+		expect(isSchemaFile("data.schema.json")).toBe(true);
+		expect(isSchemaFile("results.json")).toBe(false);
+		expect(isSchemaFile("metric_contract.json")).toBe(false);
+		expect(isSchemaFile("schema.csv")).toBe(false);
+	});
+});
+
+describe("DataPanel · schema card (renderToStaticMarkup)", () => {
+	const card = (raw: string) => ({
+		path: "analysis/schema.json",
+		name: "schema.json",
+		summary: parseSchemaArtifact(raw),
+	});
+	const report = JSON.stringify({
+		row_count: 2,
+		columns: [
+			{
+				name: "id",
+				type: "string",
+				nullable: false,
+				null_count: 0,
+				distinct_count: 2,
+				pk_candidate: true,
+				fingerprint: "integer",
+			},
+		],
+		primary_key_candidates: ["id"],
+		functional_dependencies: [],
+		correlations: [],
+	});
+
+	it("renders the heuristic notice + column type + PK candidate honestly", () => {
+		const html = renderToStaticMarkup(
+			<SchemaCard card={card(report)} lang="zh" />,
+		);
+		expect(html).toContain("data-schema-card");
+		expect(html).toContain("启发式候选");
+		expect(html).toContain("id");
+		expect(html).toContain("string");
+		expect(html).toContain("主键候选");
+	});
+
+	it("drift block reads red when error-level drift exists", () => {
+		const raw = JSON.stringify({
+			kind: "schema",
+			schema: JSON.parse(report),
+			drift: {
+				ok: false,
+				error_count: 1,
+				warning_count: 0,
+				info_count: 0,
+				issues: [
+					{
+						kind: "type_changed",
+						severity: "error",
+						column: "id",
+						message: "string -> integer",
+					},
+				],
+			},
+		});
+		const html = renderToStaticMarkup(
+			<SchemaCard card={card(raw)} lang="zh" />,
+		);
+		expect(html).toContain("data-schema-drift");
+		expect(html).toContain("存在 error 级漂移");
+		expect(html).toContain("--color-red");
+		expect(html).toContain("string -&gt; integer");
+	});
+
+	it("no-drift report shows no drift block", () => {
+		const html = renderToStaticMarkup(
+			<SchemaCard card={card(report)} lang="zh" />,
+		);
+		expect(html).not.toContain("data-schema-drift");
+	});
+
+	it("invalid artifact shows the parse error, never fabricated columns", () => {
+		const html = renderToStaticMarkup(
+			<SchemaCard card={card("oops")} lang="zh" />,
+		);
+		expect(html).toContain("解析失败");
+		expect(html).not.toContain("启发式候选");
 	});
 });

@@ -5,9 +5,11 @@
  * script execution, no data mutation, no new backend endpoints):
  *   1. 数据体检   uploads/*.csv|tsv → SheetJS client-side column stats
  *   2. 口径契约   baselines/*\/metric_contract.json → status cards
- *   3. 图表廊     analysis/figures/* → thumbnail grid (blob endpoint URLs)
- *   4. 运行台账   runs/ledger.csv → read-only table
- *   5. 报告入口   analyze.py / results.csv / R-*.md / 对齐表 / root *.md →
+ *   3. Schema    analysis/*schema*.json → infer_schema report (heuristic types/
+ *      keys/deps/correlations + advisory drift), read-only candidate display
+ *   4. 图表廊     analysis/figures/* → thumbnail grid (blob endpoint URLs)
+ *   5. 运行台账   runs/ledger.csv → read-only table
+ *   6. 报告入口   analyze.py / results.csv / R-*.md / 对齐表 / root *.md →
  *      openCenterFile (existing preview route)
  * Every section shows an honest empty state when its source is absent — never
  * fabricated data. Refreshes on store.workspaceFilesTick.
@@ -21,11 +23,14 @@ import { useStore } from "../../store";
 import {
 	type ColumnKind,
 	type ContractSummary,
+	type SchemaSummary,
 	type SheetSummary,
 	isFigureFile,
 	isRunReport,
+	isSchemaFile,
 	isSheetFile,
 	parseMetricContract,
+	parseSchemaArtifact,
 	parseSheetRows,
 	summarizeSheet,
 } from "./dataPanelUtils";
@@ -44,12 +49,14 @@ type UploadCard = {
 	error: string | null;
 };
 type ContractCard = { path: string; summary: ContractSummary };
+type SchemaCard = { path: string; name: string; summary: SchemaSummary };
 type FigureItem = { path: string; name: string };
 type LedgerTable = { header: string[]; rows: string[][] };
 
 export type PanelData = {
 	uploads: UploadCard[];
 	contracts: ContractCard[];
+	schemas: SchemaCard[];
 	figures: FigureItem[];
 	ledger: LedgerTable | null;
 	ledgerError: string | null;
@@ -65,7 +72,7 @@ function figureUrl(workspaceId: string, path: string): string {
 	);
 }
 
-/** Fetch all five sections. Directory listings are single-level (backend
+/** Fetch all six sections. Directory listings are single-level (backend
  * contract); a 404 dir means "not produced yet" → honest empty, not an error. */
 async function fetchPanelData(workspaceId: string): Promise<PanelData> {
 	const listDir = async (path: string): Promise<DirEntry[]> => {
@@ -141,6 +148,33 @@ async function fetchPanelData(workspaceId: string): Promise<PanelData> {
 			}),
 	);
 
+	const schemaCards: SchemaCard[] = await Promise.all(
+		files(analysis)
+			.filter((e) => isSchemaFile(e.name))
+			.map(async (e) => {
+				const path = `analysis/${e.name}`;
+				try {
+					const { content } = await api.workspaceFileRead(workspaceId, path);
+					return { path, name: e.name, summary: parseSchemaArtifact(content) };
+				} catch (readErr) {
+					return {
+						path,
+						name: e.name,
+						summary: {
+							ok: false,
+							error: String(readErr),
+							rowCount: 0,
+							columns: [],
+							primaryKeyCandidates: [],
+							fdCount: 0,
+							correlationCount: 0,
+							drift: null,
+						},
+					};
+				}
+			}),
+	);
+
 	const figures: FigureItem[] = files(figuresDir)
 		.filter((e) => isFigureFile(e.name))
 		.map((e) => ({ path: `analysis/figures/${e.name}`, name: e.name }));
@@ -183,6 +217,7 @@ async function fetchPanelData(workspaceId: string): Promise<PanelData> {
 	return {
 		uploads: uploadCards,
 		contracts: contractCards,
+		schemas: schemaCards,
 		figures,
 		ledger,
 		ledgerError,
@@ -433,6 +468,180 @@ export function ContractStatusCard({
 	);
 }
 
+function driftTone(severity: string): string {
+	switch (severity) {
+		case "error":
+		case "fatal":
+			return "text-[var(--color-red)]";
+		case "warning":
+			return "text-[var(--color-amber)]";
+		default:
+			return "text-[var(--color-fg-3)]";
+	}
+}
+
+export function SchemaCard({ card, lang }: { card: SchemaCard; lang: Lang }) {
+	const s = card.summary;
+	return (
+		<div
+			data-testid="data-schema-card"
+			className="rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-2.5 py-2"
+		>
+			<div className="flex flex-wrap items-center gap-1.5">
+				<span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-[var(--color-fg)]">
+					{card.name}
+				</span>
+				{s.ok && (
+					<span className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[9.5px] text-[var(--color-fg-3)]">
+						{s.rowCount} {t("dataPanelRows", lang)} · {s.columns.length}{" "}
+						{t("dataPanelCols", lang)}
+					</span>
+				)}
+			</div>
+			{!s.ok ? (
+				<div className="mt-1.5">
+					<ErrorNote
+						label={t("dataPanelParseError", lang)}
+						detail={s.error ?? ""}
+					/>
+				</div>
+			) : (
+				<>
+					<div className="mt-1 text-[10px] leading-relaxed text-[var(--color-fg-4)]">
+						{t("dataPanelSchemaHeuristic", lang)}
+					</div>
+					{s.columns.length > 0 && (
+						<table className="mt-1.5 w-full text-[10.5px]">
+							<thead>
+								<tr className="text-left text-[var(--color-fg-4)]">
+									<th className="py-0.5 pr-2 font-medium">
+										{t("dataPanelColName", lang)}
+									</th>
+									<th className="py-0.5 pr-2 font-medium">
+										{t("dataPanelColType", lang)}
+									</th>
+									<th className="py-0.5 pr-2 font-medium">
+										{t("dataPanelSchemaNullable", lang)}
+									</th>
+									<th className="py-0.5 pr-2 font-medium">
+										{t("dataPanelSchemaNulls", lang)}
+									</th>
+									<th className="py-0.5 pr-2 font-medium">
+										{t("dataPanelColUnique", lang)}
+									</th>
+									<th className="py-0.5 font-medium">
+										{t("dataPanelSchemaFingerprint", lang)}
+									</th>
+								</tr>
+							</thead>
+							<tbody>
+								{s.columns.map((col) => (
+									<tr
+										key={col.name}
+										className="border-t border-[var(--color-line)] text-[var(--color-fg-2)]"
+									>
+										<td className="max-w-[140px] truncate py-0.5 pr-2 font-mono">
+											{col.pkCandidate && (
+												<span
+													className="mr-1 text-[var(--color-accent)]"
+													title={t("dataPanelSchemaPk", lang)}
+												>
+													◆
+												</span>
+											)}
+											{col.name}
+										</td>
+										<td className="py-0.5 pr-2 font-mono">{col.type}</td>
+										<td className="py-0.5 pr-2">{col.nullable ? "✓" : "—"}</td>
+										<td
+											className={`py-0.5 pr-2 ${
+												col.nullCount > 0 ? "text-[var(--color-amber)]" : ""
+											}`}
+										>
+											{col.nullCount}
+										</td>
+										<td className="py-0.5 pr-2">{col.distinctCount}</td>
+										<td className="py-0.5 font-mono text-[var(--color-fg-4)]">
+											{col.fingerprint ?? "—"}
+										</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					)}
+					<div className="mt-1.5 flex flex-wrap gap-1.5 text-[9.5px]">
+						<span className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-fg-3)]">
+							{t("dataPanelSchemaPk", lang)}:{" "}
+							{s.primaryKeyCandidates.length > 0
+								? s.primaryKeyCandidates.join(", ")
+								: "—"}
+						</span>
+						<span className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-fg-3)]">
+							{t("dataPanelSchemaFd", lang)}: {s.fdCount}
+						</span>
+						<span className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-fg-3)]">
+							{t("dataPanelSchemaCorr", lang)}: {s.correlationCount}
+						</span>
+					</div>
+					{s.drift && (
+						<div
+							data-testid="data-schema-drift"
+							className="mt-1.5 rounded-md border border-[var(--color-line)] px-2 py-1.5"
+						>
+							<div className="flex flex-wrap items-center gap-1.5">
+								<span className="text-[9.5px] uppercase tracking-wider text-[var(--color-fg-4)]">
+									{t("dataPanelSchemaDrift", lang)}
+								</span>
+								<span
+									className={`rounded px-1.5 py-0.5 text-[9.5px] font-medium ${
+										s.drift.ok
+											? "bg-[color-mix(in_oklab,var(--color-green)_18%,transparent)] text-[var(--color-green)]"
+											: "bg-[color-mix(in_oklab,var(--color-red)_18%,transparent)] text-[var(--color-red)]"
+									}`}
+								>
+									{s.drift.ok
+										? t("dataPanelSchemaDriftOk", lang)
+										: t("dataPanelSchemaDriftBad", lang)}
+								</span>
+								<span className="text-[9.5px] text-[var(--color-red)]">
+									{t("dataPanelDriftErrors", lang)} {s.drift.errorCount}
+								</span>
+								<span className="text-[9.5px] text-[var(--color-amber)]">
+									{t("dataPanelDriftWarnings", lang)} {s.drift.warningCount}
+								</span>
+								<span className="text-[9.5px] text-[var(--color-fg-3)]">
+									{t("dataPanelDriftInfos", lang)} {s.drift.infoCount}
+								</span>
+							</div>
+							{s.drift.issues.length > 0 && (
+								<div className="mt-1 flex flex-col gap-0.5">
+									{s.drift.issues.map((it, i) => (
+										<div
+											// biome-ignore lint/suspicious/noArrayIndexKey: drift issues are positional, column+kind may repeat
+											key={i}
+											className="flex flex-wrap items-baseline gap-1.5 text-[10px]"
+										>
+											<span className={`font-medium ${driftTone(it.severity)}`}>
+												{it.severity}
+											</span>
+											<span className="font-mono text-[var(--color-fg-2)]">
+												{it.column}
+											</span>
+											<span className="min-w-0 text-[var(--color-fg-4)]">
+												{it.message}
+											</span>
+										</div>
+									))}
+								</div>
+							)}
+						</div>
+					)}
+				</>
+			)}
+		</div>
+	);
+}
+
 export function DataPanel({
 	workspaceId,
 	onExpand,
@@ -474,6 +683,7 @@ export function DataPanel({
 		!!data &&
 		(data.uploads.length > 0 ||
 			data.contracts.length > 0 ||
+			data.schemas.length > 0 ||
 			data.figures.length > 0 ||
 			!!data.ledger ||
 			!!data.ledgerError ||
@@ -574,7 +784,24 @@ export function DataPanel({
 						)}
 					</section>
 
-					{/* 3. Figure gallery */}
+					{/* 3. Schema inference (infer_schema artifacts) */}
+					<section>
+						<SectionTitle>
+							{t("dataPanelSchema", lang)}
+							{data.schemas.length > 0 ? ` · ${data.schemas.length}` : ""}
+						</SectionTitle>
+						{data.schemas.length === 0 ? (
+							<EmptyHint text={t("dataPanelNoSchema", lang)} />
+						) : (
+							<div className="flex flex-col gap-1.5 px-1">
+								{data.schemas.map((card) => (
+									<SchemaCard key={card.path} card={card} lang={lang} />
+								))}
+							</div>
+						)}
+					</section>
+
+					{/* 4. Figure gallery */}
 					<section>
 						<SectionTitle>
 							{t("dataPanelFigures", lang)}
@@ -614,7 +841,7 @@ export function DataPanel({
 						)}
 					</section>
 
-					{/* 4. Run ledger */}
+					{/* 5. Run ledger */}
 					<section>
 						<SectionTitle>{t("dataPanelLedger", lang)}</SectionTitle>
 						{data.ledgerError ? (
@@ -672,7 +899,7 @@ export function DataPanel({
 						)}
 					</section>
 
-					{/* 5. Reports & scripts — open through the existing preview route */}
+					{/* 6. Reports & scripts — open through the existing preview route */}
 					<section>
 						<SectionTitle>
 							{t("dataPanelReports", lang)}

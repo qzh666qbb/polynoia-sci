@@ -1948,6 +1948,27 @@ const STR = {
 		zh: "在新标签页打开原图",
 		en: "Open original in a new tab",
 	},
+	dataPanelSchema: { zh: "Schema 推断", en: "Schema inference" },
+	dataPanelNoSchema: {
+		zh: "analysis/ 下暂无 schema 报告（infer_schema 产物）。",
+		en: "No schema report under analysis/ yet (infer_schema output).",
+	},
+	dataPanelSchemaHeuristic: {
+		zh: "型/主键/依赖/相关均为启发式候选，待人确认；漂移只告警，永不改数据或阻断分析。",
+		en: "Types/keys/dependencies/correlations are heuristic candidates pending human confirmation; drift only warns — it never edits data or gates analysis.",
+	},
+	dataPanelSchemaPk: { zh: "主键候选", en: "PK candidates" },
+	dataPanelSchemaFd: { zh: "函数依赖", en: "Func. deps" },
+	dataPanelSchemaCorr: { zh: "相关候选", en: "Correlations" },
+	dataPanelSchemaNullable: { zh: "可空", en: "Nullable" },
+	dataPanelSchemaNulls: { zh: "缺失数", en: "Nulls" },
+	dataPanelSchemaFingerprint: { zh: "指纹", en: "Fingerprint" },
+	dataPanelSchemaDrift: { zh: "漂移检测", en: "Drift" },
+	dataPanelSchemaDriftOk: { zh: "无阻断漂移", en: "No blocking drift" },
+	dataPanelSchemaDriftBad: { zh: "存在 error 级漂移", en: "Error-level drift" },
+	dataPanelDriftErrors: { zh: "错误", en: "Errors" },
+	dataPanelDriftWarnings: { zh: "警告", en: "Warnings" },
+	dataPanelDriftInfos: { zh: "提示", en: "Info" },
 } as const;
 
 export type TKey = keyof typeof STR;
