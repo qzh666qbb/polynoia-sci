@@ -22,12 +22,22 @@ type PdfPage = {
 	}) => { promise: Promise<void>; cancel: () => void };
 };
 
-export function PdfViewer({ src, fileName }: { src: string; fileName?: string }) {
+export function PdfViewer({
+	src,
+	fileName,
+	initialPage,
+}: {
+	src: string;
+	fileName?: string;
+	initialPage?: number;
+}) {
 	const lang = useStore((s) => s.lang);
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
 	const [doc, setDoc] = useState<PdfDoc | null>(null);
-	const [page, setPage] = useState(1);
+	const [page, setPage] = useState(initialPage ?? 1);
+	const initialPageRef = useRef(initialPage);
+	initialPageRef.current = initialPage;
 	const [width, setWidth] = useState<number | null>(null);
 	const [err, setErr] = useState<string | null>(null);
 	const renderTaskRef = useRef<{ cancel: () => void } | null>(null);
@@ -47,7 +57,7 @@ export function PdfViewer({ src, fileName }: { src: string; fileName?: string })
 		let loaded: PdfDoc | null = null;
 		setDoc(null);
 		setErr(null);
-		setPage(1);
+		setPage(initialPageRef.current ?? 1);
 		(async () => {
 			const pdfjs = await import("pdfjs-dist");
 			const workerUrl = (
@@ -69,6 +79,14 @@ export function PdfViewer({ src, fileName }: { src: string; fileName?: string })
 			if (loaded) void loaded.destroy();
 		};
 	}, [src]);
+
+	useEffect(() => {
+		if (initialPage != null && initialPage >= 1) setPage(initialPage);
+	}, [initialPage]);
+
+	useEffect(() => {
+		if (doc) setPage((p) => Math.min(Math.max(1, p), doc.numPages));
+	}, [doc]);
 
 	useEffect(() => {
 		if (!doc || !width || !canvasRef.current) return;

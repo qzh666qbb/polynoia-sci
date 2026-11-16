@@ -8,10 +8,10 @@
  * Open file editors likewise stay mounted to preserve unsaved edits.
  */
 import { motion, useReducedMotion } from "framer-motion";
-import { GitCommitHorizontal, MessagesSquare, X } from "lucide-react";
+import { GitCommitHorizontal, MessagesSquare, Table2, X } from "lucide-react";
 import { Suspense, lazy, useState } from "react";
 import { type Lang, t } from "../lib/i18n";
-import { COMMITS_TAB, useStore } from "../store";
+import { COMMITS_TAB, DATA_TAB, useStore } from "../store";
 import { ChatPane } from "./ChatPane";
 
 // Lazy-loaded: CodeEditor pulls in CodeMirror + 12 language modules + minimap +
@@ -25,6 +25,9 @@ const CommitHistoryView = lazy(() =>
 	import("./preview/CommitHistoryView").then((m) => ({
 		default: m.CommitHistoryView,
 	})),
+);
+const DataPanel = lazy(() =>
+	import("./preview/DataPanel").then((m) => ({ default: m.DataPanel })),
 );
 
 const paneFallback = (lang: Lang) => (
@@ -56,6 +59,8 @@ export function CenterTabs({
 	const workspaceId = useStore((s) => s.preview.data?.workspaceId ?? null);
 	const commitsTabOpen = useStore((s) => s.commitsTabOpen);
 	const closeCommits = useStore((s) => s.closeCommitsTab);
+	const dataTabOpen = useStore((s) => s.dataTabOpen);
+	const closeData = useStore((s) => s.closeDataTab);
 	const lang = useStore((s) => s.lang);
 
 	const reduce = useReducedMotion();
@@ -64,7 +69,7 @@ export function CenterTabs({
 	const [dragPath, setDragPath] = useState<string | null>(null);
 	const [overPath, setOverPath] = useState<string | null>(null);
 
-	const hasTabs = fileTabs.length > 0 || commitsTabOpen;
+	const hasTabs = fileTabs.length > 0 || commitsTabOpen || dataTabOpen;
 
 	return (
 		<div className="flex-1 flex flex-col min-w-0">
@@ -104,6 +109,32 @@ export function CenterTabs({
 								type="button"
 								onClick={() => closeCommits()}
 								aria-label={t("closeCommitHistory", lang)}
+								className="pr-2.5 py-2 opacity-0 group-hover:opacity-60 hover:opacity-100"
+							>
+								<X size={11} />
+							</button>
+						</div>
+					)}
+					{dataTabOpen && (
+						<div
+							className={`group inline-flex items-center border-r border-[var(--color-line)] flex-shrink-0 ${
+								active === DATA_TAB
+									? "bg-[var(--color-surface)] text-[var(--color-fg)]"
+									: "text-[var(--color-fg-3)] hover:bg-[var(--color-surface)]/50"
+							}`}
+						>
+							<button
+								type="button"
+								onClick={() => setActive(DATA_TAB)}
+								className="inline-flex items-center gap-1.5 pl-3 pr-1 py-2 text-[11.5px]"
+							>
+								<Table2 size={12} />
+								{t("dataPanel", lang)}
+							</button>
+							<button
+								type="button"
+								onClick={() => closeData()}
+								aria-label={t("dataPanelClose", lang)}
 								className="pr-2.5 py-2 opacity-0 group-hover:opacity-60 hover:opacity-100"
 							>
 								<X size={11} />
@@ -191,6 +222,22 @@ export function CenterTabs({
 						{workspaceId && (
 							<Suspense fallback={paneFallback(lang)}>
 								<CommitHistoryView workspaceId={workspaceId} />
+							</Suspense>
+						)}
+					</motion.div>
+				)}
+				{/* Experiment data panel — reserved tab, mounted while open. */}
+				{dataTabOpen && (
+					<motion.div
+						className="absolute inset-0"
+						style={active === DATA_TAB ? undefined : { display: "none" }}
+						initial={reduce ? false : { opacity: 0, y: 8 }}
+						animate={{ opacity: 1, y: 0 }}
+						transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+					>
+						{workspaceId && (
+							<Suspense fallback={paneFallback(lang)}>
+								<DataPanel workspaceId={workspaceId} />
 							</Suspense>
 						)}
 					</motion.div>

@@ -131,6 +131,7 @@ export function LiteratureView() {
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [uploading, setUploading] = useState(false);
 	const [pdfOpen, setPdfOpen] = useState(false);
+	const [pdfPage, setPdfPage] = useState<number | undefined>(undefined);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [indexStatus, setIndexStatus] = useState<IndexStatus | null>(null);
 	const [askMode, setAskMode] = useState(false);
@@ -238,6 +239,8 @@ export function LiteratureView() {
 	const openHit = async (hit: LiteratureSearchHit) => {
 		setAskMode(false);
 		setSelectedId(hit.literature_id);
+		setPdfPage(hit.page ?? undefined);
+		setPdfOpen(true);
 		if (!items.some((it) => it.id === hit.literature_id)) {
 			try {
 				const paper = await api.getLiterature(hit.literature_id);
@@ -247,6 +250,30 @@ export function LiteratureView() {
 			}
 		}
 	};
+
+	// Deep link from chat literature-hits cards: focus the paper + PDF page.
+	const literatureFocus = useStore((s) => s.literatureFocus);
+	const clearLiteratureFocus = useStore((s) => s.clearLiteratureFocus);
+	useEffect(() => {
+		if (!literatureFocus) return;
+		const { id, page } = literatureFocus;
+		setAskMode(false);
+		setScope("all");
+		setSelectedId(id);
+		setPdfPage(page ?? undefined);
+		setPdfOpen(true);
+		void api
+			.getLiterature(id)
+			.then((paper) => {
+				setItems((prev) =>
+					prev.some((p) => p.id === paper.id) ? prev : [paper, ...prev],
+				);
+			})
+			.catch(() => {
+				// Paper may have been deleted since the index was built.
+			});
+		clearLiteratureFocus();
+	}, [literatureFocus, clearLiteratureFocus]);
 
 	return (
 		<main className="flex-1 flex flex-col min-w-0 bg-[var(--color-bg)]">
@@ -490,7 +517,10 @@ export function LiteratureView() {
 						item={selected}
 						onClose={() => setSelectedId(null)}
 						onChanged={reload}
-						onPreviewPdf={() => setPdfOpen(true)}
+						onPreviewPdf={() => {
+							setPdfPage(undefined);
+							setPdfOpen(true);
+						}}
 						onDelete={() => void onDelete(selected)}
 					/>
 				)}
@@ -501,6 +531,7 @@ export function LiteratureView() {
 				<PdfPreviewModal
 					title={selected.title}
 					src={api.literaturePdfUrl(selected.id)}
+					initialPage={pdfPage}
 					onClose={() => setPdfOpen(false)}
 				/>
 			)}
@@ -856,10 +887,12 @@ function DetailPanel({
 function PdfPreviewModal({
 	title,
 	src,
+	initialPage,
 	onClose,
 }: {
 	title: string;
 	src: string;
+	initialPage?: number;
 	onClose: () => void;
 }) {
 	const lang = useStore((s) => s.lang);
@@ -890,7 +923,7 @@ function PdfPreviewModal({
 					</button>
 				</div>
 				<div className="flex-1 min-h-0">
-					<PdfViewer src={src} fileName={title} />
+					<PdfViewer src={src} fileName={title} initialPage={initialPage} />
 				</div>
 			</div>
 		</div>

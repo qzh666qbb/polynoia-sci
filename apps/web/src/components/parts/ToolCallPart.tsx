@@ -23,8 +23,9 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type Lang, t } from "../../lib/i18n";
-import type { ToolCallPayload } from "../../lib/types";
+import type { LiteratureSearchHit, ToolCallPayload } from "../../lib/types";
 import { useStore } from "../../store";
+import { LiteratureHitsCard } from "./LiteratureHitsCard";
 
 /** Strip MCP/server prefixes so every adapter shows the SAME clean verb.
  *   mcp__polynoia__write → write   (Claude Code MCP naming)
@@ -123,6 +124,32 @@ function commandFromInput(payload: ToolCallPayload): string | null {
 
 export function toolCallHeaderSummary(payload: ToolCallPayload): string | null {
 	return commandFromInput(payload) ?? payload.summary ?? null;
+}
+
+/** search_literature returns {kind:"literature_hits", results:[...]} — as a
+ * parsed object or a JSON string depending on the adapter. Recognize both so
+ * the chat shows a rich hits card instead of raw JSON. */
+export function extractLiteratureHits(
+	payload: ToolCallPayload,
+): LiteratureSearchHit[] | null {
+	if (payload.state !== "completed" || payload.is_error) return null;
+	for (const raw of [payload.output, payload.output_text]) {
+		let v: unknown = raw;
+		if (typeof v === "string") {
+			try {
+				v = JSON.parse(v);
+			} catch {
+				continue;
+			}
+		}
+		if (v && typeof v === "object") {
+			const o = v as { kind?: unknown; results?: unknown };
+			if (o.kind === "literature_hits" && Array.isArray(o.results)) {
+				return o.results as LiteratureSearchHit[];
+			}
+		}
+	}
+	return null;
 }
 
 /** Unescape a JSON string body that may be MID-STREAM (an unterminated/partial
@@ -358,6 +385,18 @@ export function ToolCallPart({ payload }: { payload: ToolCallPayload }) {
 		} else {
 			return <WriteStreamCard payload={payload} />;
 		}
+	}
+
+	const litHits = extractLiteratureHits(payload);
+	if (litHits) {
+		return (
+			<LiteratureHitsCard
+				hits={litHits}
+				query={
+					typeof payload.input?.query === "string" ? payload.input.query : undefined
+				}
+			/>
+		);
 	}
 
 	return (

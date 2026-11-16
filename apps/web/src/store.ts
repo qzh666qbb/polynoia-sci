@@ -30,6 +30,9 @@ import type {
 /** Reserved center-tab id for the commit-history browser (not a file path). */
 export const COMMITS_TAB = "__commits__";
 
+/** Reserved center-tab id for the experiment data panel (not a file path). */
+export const DATA_TAB = "__data__";
+
 /** One ask-form awaiting user input. Server pushes via `data-ask-form`;
  * AskFormsPanel renders it floating above Composer. */
 export type AskFormEntry = AskFormPayload & {
@@ -283,6 +286,10 @@ type Store = {
 	activeConvId: string | null;
 	view: "inbox" | "marketplace" | "archive" | "chat" | "quality" | "contacts" | "literature";
 
+	/** Deep-link target from chat literature-hits cards: open the library
+	 * focused on this paper + PDF page. Consumed and cleared by LiteratureView. */
+	literatureFocus: { id: string; page?: number } | null;
+
 	// i18n
 	lang: import("./lib/i18n").Lang;
 
@@ -358,6 +365,8 @@ type Store = {
 			| "contacts"
 			| "literature",
 	) => void;
+	openLiteratureAt: (id: string, page?: number) => void;
+	clearLiteratureFocus: () => void;
 	setLang: (l: import("./lib/i18n").Lang) => void;
 	/** Active conversation's merge gate (auto = orchestrator resolves conflicts;
 	 * manual = user resolves). Mirrored from ChatPane's convSummary so deep parts
@@ -555,6 +564,11 @@ type Store = {
 	commitsTabOpen: boolean;
 	openCommitsTab: () => void;
 	closeCommitsTab: () => void;
+	/** Experiment data panel — a reserved center tab (DATA_TAB). Read-only
+	 * artifact inspector over the workspace (uploads/baselines/analysis/runs). */
+	dataTabOpen: boolean;
+	openDataTab: () => void;
+	closeDataTab: () => void;
 	/** Persisted unified(false)/split(true) preference shared by diff views. */
 	diffSplit: boolean;
 	setDiffSplit: (v: boolean) => void;
@@ -576,6 +590,12 @@ type Store = {
 	 * reset on conv switch. */
 	mediationView: boolean;
 	toggleMediationView: () => void;
+
+	/** Data view replaces the file tree in the right rail — the same read-only
+	 * experiment DataPanel as the DATA_TAB center tab. Mutually exclusive with
+	 * servicesView/mediationView/terminalOpen; reset on conv switch. */
+	dataView: boolean;
+	toggleDataView: () => void;
 
 	/** Legacy pending-edit cursor. Index into the active conv's pending list;
 	 * clamped by consumers. Reset on conv switch. */
@@ -663,6 +683,7 @@ export const useStore = create<Store>((set, get) => ({
 		null,
 	activeConvId: null,
 	view: "chat",
+	literatureFocus: null,
 	lang:
 		typeof window !== "undefined" &&
 		window.localStorage.getItem("polynoia.lang") === "en"
@@ -805,6 +826,7 @@ export const useStore = create<Store>((set, get) => ({
 	centerFileTabs: [],
 	activeCenterTab: "chat",
 	commitsTabOpen: false,
+	dataTabOpen: false,
 	// Default to 并排 (side-by-side) — DiffTab/DiffReviewPane/CommitHistoryView all
 	// read this. Most reviews compare old vs new of a small change; split makes the
 	// before/after legible without forcing the user to discover the toggle.
@@ -813,6 +835,7 @@ export const useStore = create<Store>((set, get) => ({
 	terminalOpen: false,
 	servicesView: false,
 	mediationView: false,
+	dataView: false,
 
 	openCodeFile: null,
 	setOpenCodeFile: (f) => set({ openCodeFile: f }),
@@ -881,10 +904,12 @@ export const useStore = create<Store>((set, get) => ({
 			centerFileTabs: [],
 			activeCenterTab: "chat",
 			commitsTabOpen: false,
+			dataTabOpen: false,
 			reviewIndex: 0,
 			terminalOpen: false,
 			servicesView: false,
 			mediationView: false,
+			dataView: false,
 		}),
 	openCommitsTab: () =>
 		// Also collapse the right preview rail: the entry button lives INSIDE it,
@@ -902,6 +927,22 @@ export const useStore = create<Store>((set, get) => ({
 					? (s.centerFileTabs[s.centerFileTabs.length - 1] ?? "chat")
 					: s.activeCenterTab,
 		})),
+	openDataTab: () =>
+		// Promote the right-rail data view to a center tab (the expand button
+		// lives inside the rail panel) — keep the file tree visible alongside.
+		set({
+			dataTabOpen: true,
+			activeCenterTab: DATA_TAB,
+			dataView: false,
+		}),
+	closeDataTab: () =>
+		set((s) => ({
+			dataTabOpen: false,
+			activeCenterTab:
+				s.activeCenterTab === DATA_TAB
+					? (s.centerFileTabs[s.centerFileTabs.length - 1] ?? "chat")
+					: s.activeCenterTab,
+		})),
 	setDiffSplit: (v) => set({ diffSplit: v }),
 	setReviewIndex: (i) => set({ reviewIndex: Math.max(0, i) }),
 	toggleTerminal: () =>
@@ -909,18 +950,28 @@ export const useStore = create<Store>((set, get) => ({
 			terminalOpen: !s.terminalOpen,
 			servicesView: s.terminalOpen ? s.servicesView : false,
 			mediationView: s.terminalOpen ? s.mediationView : false,
+			dataView: s.terminalOpen ? s.dataView : false,
 		})),
 	toggleServicesView: () =>
 		set((s) => ({
 			servicesView: !s.servicesView,
 			terminalOpen: s.servicesView ? s.terminalOpen : false,
 			mediationView: s.servicesView ? s.mediationView : false,
+			dataView: s.servicesView ? s.dataView : false,
 		})),
 	toggleMediationView: () =>
 		set((s) => ({
 			mediationView: !s.mediationView,
 			terminalOpen: s.mediationView ? s.terminalOpen : false,
 			servicesView: s.mediationView ? s.servicesView : false,
+			dataView: s.mediationView ? s.dataView : false,
+		})),
+	toggleDataView: () =>
+		set((s) => ({
+			dataView: !s.dataView,
+			terminalOpen: s.dataView ? s.terminalOpen : false,
+			servicesView: s.dataView ? s.servicesView : false,
+			mediationView: s.dataView ? s.mediationView : false,
 		})),
 
 	// Left sidebar full-collapse (persisted). VS Code Cmd+B idiom.
@@ -1028,6 +1079,7 @@ export const useStore = create<Store>((set, get) => ({
 			view: "chat",
 			servicesView: false,
 			mediationView: false,
+			dataView: false,
 			terminalOpen: false,
 		}),
 	setReplyingTo: (value) => set({ replyingTo: value }),
@@ -1078,6 +1130,9 @@ export const useStore = create<Store>((set, get) => ({
 		set({ failedComposerDraftsByConv: drafts });
 	},
 	setView: (v) => set({ view: v }),
+	openLiteratureAt: (id, page) =>
+		set({ view: "literature", literatureFocus: { id, page } }),
+	clearLiteratureFocus: () => set({ literatureFocus: null }),
 	mergeMode: "auto",
 	mergeModeConvId: null,
 	setMergeMode: (m, convId) => set({ mergeMode: m, mergeModeConvId: convId }),

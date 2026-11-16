@@ -16,6 +16,7 @@ import {
 	RefreshCw,
 	Server,
 	SquareTerminal,
+	Table2,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
@@ -57,6 +58,7 @@ export function FileTree({
 	const terminalOpen = useStore((s) => s.terminalOpen);
 	const toggleServicesView = useStore((s) => s.toggleServicesView);
 	const toggleMediationView = useStore((s) => s.toggleMediationView);
+	const toggleDataView = useStore((s) => s.toggleDataView);
 	const openCommits = useStore((s) => s.openCommitsTab);
 
 	const togglePath = useCallback((path: string) => {
@@ -197,6 +199,15 @@ export function FileTree({
 					aria-label={t("mediationPanel", lang)}
 				>
 					<MessagesSquare size={11} />
+				</button>
+				<button
+					type="button"
+					onClick={toggleDataView}
+					className="p-0.5 rounded transition-colors text-[var(--color-fg-3)] hover:text-[var(--color-fg)] hover:bg-[var(--color-line)]"
+					title={t("dataPanel", lang)}
+					aria-label={t("dataPanel", lang)}
+				>
+					<Table2 size={11} />
 				</button>
 				<button
 					type="button"

@@ -300,6 +300,8 @@ const STR = {
 	relevance: { zh: "相关度", en: "relevance" },
 	pdfPrevPage: { zh: "上一页", en: "Previous page" },
 	pdfNextPage: { zh: "下一页", en: "Next page" },
+	literatureHits: { zh: "文献命中", en: "Literature hits" },
+	openInLibrary: { zh: "在文献库中打开", en: "Open in library" },
 	deleteContactAction: { zh: "删除联系人", en: "Delete contact" },
 	confirmDeleteContactBody: {
 		zh: "「{name}」将被删除,该操作不可撤销。历史会话不受影响。",
@@ -1708,6 +1710,70 @@ const STR = {
 	cancelIntervention: { zh: "撤回", en: "Withdraw" },
 	interventionTarget: { zh: "目标", en: "Target" },
 	mediationActionFailed: { zh: "操作失败:", en: "Action failed: " },
+
+	/* Data panel — experiment artifact inspector (read-only) */
+	dataPanel: { zh: "实验数据面板", en: "Experiment data panel" },
+	dataPanelReadOnly: { zh: "只读", en: "Read-only" },
+	dataPanelTagline: {
+		zh: "产物只读检查器：呈现 agent 写入 workspace 的实验产物，不运行脚本、不修改数据。",
+		en: "Read-only artifact inspector: shows what agents wrote to the workspace. Runs no scripts, edits no data.",
+	},
+	dataPanelExpand: { zh: "在中央标签页打开", en: "Open in a center tab" },
+	dataPanelClose: { zh: "关闭数据面板", en: "Close data panel" },
+	dataPanelEmpty: { zh: "暂无实验产物", en: "No experiment artifacts yet" },
+	dataPanelEmptyHint: {
+		zh: "在聊天中让实验数据分析师运行 experiment-data 技能，产物会出现在这里。",
+		en: "Ask the experiment data analyst in chat to run the experiment-data skill; artifacts will show up here.",
+	},
+	dataPanelHealth: { zh: "数据体检", en: "Data health" },
+	dataPanelContracts: { zh: "口径契约与基线", en: "Metric contracts & baselines" },
+	dataPanelFigures: { zh: "图表廊", en: "Figure gallery" },
+	dataPanelLedger: { zh: "运行台账", en: "Run ledger" },
+	dataPanelReports: { zh: "报告与脚本", en: "Reports & scripts" },
+	dataPanelNoUploads: {
+		zh: "uploads/ 下暂无 CSV/TSV 数据文件。",
+		en: "No CSV/TSV files under uploads/ yet.",
+	},
+	dataPanelNoContracts: {
+		zh: "baselines/ 下暂无 metric_contract.json。",
+		en: "No metric_contract.json under baselines/ yet.",
+	},
+	dataPanelNoFigures: {
+		zh: "analysis/figures/ 下暂无图表。",
+		en: "No figures under analysis/figures/ yet.",
+	},
+	dataPanelNoLedger: {
+		zh: "尚无 runs/ledger.csv 运行台账。",
+		en: "No runs/ledger.csv yet.",
+	},
+	dataPanelNoReports: {
+		zh: "暂无报告或分析脚本。",
+		en: "No reports or analysis scripts yet.",
+	},
+	dataPanelRows: { zh: "行", en: "rows" },
+	dataPanelCols: { zh: "列", en: "cols" },
+	dataPanelColName: { zh: "列名", en: "Column" },
+	dataPanelColType: { zh: "类型", en: "Type" },
+	dataPanelColMissing: { zh: "缺失率", en: "Missing" },
+	dataPanelColUnique: { zh: "唯一值", en: "Unique" },
+	dataPanelTypeNumber: { zh: "数值", en: "number" },
+	dataPanelTypeBoolean: { zh: "布尔", en: "boolean" },
+	dataPanelTypeDate: { zh: "日期", en: "date" },
+	dataPanelTypeText: { zh: "文本", en: "text" },
+	dataPanelTypeEmpty: { zh: "空列", en: "empty" },
+	dataPanelTypeMixed: { zh: "混合", en: "mixed" },
+	dataPanelParseError: { zh: "解析失败", en: "Parse failed" },
+	dataPanelStatusConfirmed: { zh: "已确认", en: "Confirmed" },
+	dataPanelStatusWaived: { zh: "已豁免", en: "Waived" },
+	dataPanelStatusOther: { zh: "未确认", en: "Unconfirmed" },
+	dataPanelDecisionRef: { zh: "决策依据", en: "Decision ref" },
+	dataPanelNoDecisionRef: { zh: "缺少 decision_ref", en: "missing decision_ref" },
+	dataPanelPrimaryMetric: { zh: "主指标", en: "Primary" },
+	dataPanelMetrics: { zh: "指标清单", en: "Metrics" },
+	dataPanelOpenFigure: {
+		zh: "在新标签页打开原图",
+		en: "Open original in a new tab",
+	},
 } as const;
 
 export type TKey = keyof typeof STR;
