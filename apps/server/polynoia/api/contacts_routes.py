@@ -495,18 +495,24 @@ def _parse_skills(raw) -> list:
 
 
 @router.get("/api/skills")
-async def list_skills_endpoint():
-    """Installed skill packages: [{name, description, path}]."""
+async def list_skills_endpoint(lang: str = "zh"):
+    """Installed skill packages: [{name, description, path, governance}].
+
+    ``governance`` carries the SDK v1 four-level badge + Ed25519 signature status
+    (unrated / no badge when a skill has no manifest). ``lang`` localizes the badge.
+    """
     from polynoia import skills as _skills
 
-    return _skills.list_skills()
+    return _skills.list_skills(lang=lang)
 
 
 @router.post("/api/skills")
 async def install_skill_endpoint(body: dict):
-    """Install a skill from a git URL or local path into the central skills dir.
+    """Install a skill from a git URL, local path, or local ``.zip`` into the
+    central skills dir. A ``.zip`` is prescanned (traversal / symlink / zip-bomb /
+    size) before extraction.
 
-    Body: { "source": "https://…/foo-skill.git" | "/abs/local/skill", "name"? }
+    Body: { "source": "https://…/foo.git" | "/abs/local/skill" | "/abs/pkg.zip", "name"? }
     """
     from polynoia import skills as _skills
 

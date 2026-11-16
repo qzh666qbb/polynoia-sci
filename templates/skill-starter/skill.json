@@ -1,0 +1,23 @@
+{
+  "schema": "polynoia.skill/v1",
+  "id": "skill-starter",
+  "name": "Skill Starter",
+  "version": "0.1.0",
+  "entry": "SKILL.md",
+  "description": "A zero-dependency starter skill. Copy, rename, and edit to teach an agent a new capability.",
+  "permissions": [],
+  "research": {
+    "tier": "demonstration",
+    "units": {},
+    "benchmarks": [],
+    "reproducible": false,
+    "validation": "",
+    "scope": {}
+  },
+  "signature": {
+    "alg": "ed25519",
+    "pub": "7d6a83a12faccd97dd10fec40428a15570ee16f8fc2ba149c4ad37a43787ef52",
+    "fingerprint": "ed25519:61443bcd95545bef046e0fa76db3554e",
+    "sig": "c7c44bac3c87d639961ff7ef2ef5c1d7ae14cdf02865f355792196483b6bd9ec668af1952cf2a02ca4bb3d9eafc9f095e2bc9a5c029cea953d4efe483ffc9905"
+  }
+}

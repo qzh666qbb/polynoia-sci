@@ -31,6 +31,8 @@ import uuid
 from collections.abc import Iterable
 from pathlib import Path
 
+from polynoia.governance import skill_manifest as _sm
+from polynoia.governance import skill_signature as _ss
 from polynoia.governance.skill_trust import session_has_untrusted_skill, source_trusted
 from polynoia.settings import settings
 
@@ -113,17 +115,52 @@ def read_skill_instructions(name: str) -> dict | None:
     return {**_parse_skill_md(folder), "instructions": body.strip(), "path": str(folder)}
 
 
-def list_skills() -> list[dict]:
+def _manifest_governance(folder: Path, *, lang: str = "zh") -> dict:
+    """SDK v1 governance for one skill folder (ErgalicsStudio P0-4).
+
+    Additive + honest: a folder with no ``skill.json`` is UNRATED (no badge, no
+    signature) and stays governed by source-trust alone. When a manifest exists,
+    the four-level badge is decided from DECLARED structure (not verified science)
+    and the Ed25519 signature is verified over the manifest + entry bytes. The
+    signature ``trusted`` flag is a PROVENANCE display signal — it never loosens a
+    permission (signature ⊥ permission); declared ``permissions`` are intent, not
+    grants.
+    """
+    manifest = _sm.load_skill_manifest(folder)
+    if manifest is None:
+        return {"version": None, "tier": _sm.UNRATED, "badge": None, "signature": None}
+    tier, _reason = _sm.effective_tier(manifest)
+    entry_path = folder / manifest.entry
+    entry_bytes = entry_path.read_bytes() if entry_path.is_file() else b""
+    verify = _ss.verify_manifest(
+        manifest, entry_bytes, trusted_keys=settings.trusted_skill_signing_keys
+    )
+    return {
+        "version": manifest.version,
+        "tier": tier,
+        "badge": _sm.badge(manifest, lang=lang),
+        "signature": verify.as_dict(),
+        "permissions": list(manifest.permissions),
+    }
+
+
+def list_skills(lang: str = "zh") -> list[dict]:
     """Available skills: built-ins plus installed packages.
 
     User-installed skills with the same name override bundled ones. Each entry
     carries ``origin`` (builtin/local/git/unknown) and ``trusted`` so the UI can
-    show source provenance. Trust proves origin, not content safety.
+    show source provenance. Trust proves origin, not content safety. Each entry
+    also carries a nested ``governance`` block (SDK v1 badge + signature status);
+    a skill with no manifest is unrated (no badge).
     """
+    lang = lang if lang in ("zh", "en") else "zh"
     out: dict[str, dict] = {}
     for d in _iter_skill_dirs(BUILTIN_SKILLS_DIR):
         m = _parse_skill_md(d)
-        out[m["name"]] = {**m, "path": str(d), "builtin": True, "origin": "builtin", "trusted": True}
+        out[m["name"]] = {
+            **m, "path": str(d), "builtin": True, "origin": "builtin", "trusted": True,
+            "governance": _manifest_governance(d, lang=lang),
+        }
     prov = _load_provenance()
     wl = settings.trusted_skill_sources
     for d in _iter_skill_dirs(settings.skills_dir):
@@ -135,6 +172,7 @@ def list_skills() -> list[dict]:
                 **m, "path": str(d), "builtin": False, "origin": origin,
                 "source": rec.get("source"),
                 "trusted": source_trusted(origin, rec.get("source"), wl),
+                "governance": _manifest_governance(d, lang=lang),
             }
     return sorted(out.values(), key=lambda s: s["name"])
 
@@ -318,9 +356,11 @@ def _install_one(skill_dir: Path, *, fallback_name: str) -> dict:
 
 
 async def install_skill(source: str, name: str | None = None) -> list[dict]:
-    """Install the skill(s) found at ``source`` (git URL or local dir) into
-    skills_dir. Returns the list of installed skills [{name, description, path}].
-    Raises ValueError on bad input / no skill found / fetch failure."""
+    """Install the skill(s) found at ``source`` (git URL, local dir, or local
+    ``.zip``) into skills_dir. Returns the list of installed skills
+    [{name, description, path}]. A ``.zip`` is prescanned for traversal / symlink /
+    zip-bomb / size before extraction. Raises ValueError on bad input / no skill
+    found / fetch failure / unsafe archive."""
     source = (source or "").strip()
     if not source:
         raise ValueError("source required")
@@ -362,9 +402,24 @@ async def install_skill(source: str, name: str | None = None) -> list[dict]:
                 raise ValueError(f"git clone failed: {out.decode('utf-8', 'replace')[-400:]}")
             fetched = tmp
         else:
-            fetched = Path(source).expanduser()
-            if not fetched.is_dir():
-                raise ValueError(f"local skill path is not a directory: {fetched}")
+            local = Path(source).expanduser()
+            if local.suffix.lower() == ".zip" and local.is_file():
+                # Third-party archive: prescan the central directory (traversal /
+                # symlink / zip-bomb / size) BEFORE inflating, then extract into a
+                # temp dir cleaned up in finally. A local .zip is user-controlled
+                # → "local" origin; the manifest signature is the extra provenance
+                # layer, never a permission grant.
+                from polynoia.governance import skill_package as _sp
+
+                if local.stat().st_size > _sp.MAX_PACKAGE_BYTES:
+                    raise ValueError(f"skill .zip exceeds {_sp.MAX_PACKAGE_BYTES} bytes")
+                tmp = settings.skills_dir / f".unzip-{uuid.uuid4().hex[:10]}"
+                _sp.safe_extract_zip(local.read_bytes(), tmp)
+                fetched = tmp
+            elif local.is_dir():
+                fetched = local
+            else:
+                raise ValueError(f"local skill path is not a directory or .zip: {local}")
 
         skill_dirs = _find_skill_dirs(fetched)
         if not skill_dirs:

@@ -63,6 +63,14 @@ class Settings(BaseSettings):
     # POLYNOIA_TRUSTED_SKILL_SOURCES='["https://github.com/obra/superpowers"]'.
     # Trust proves origin, not content safety.
     trusted_skill_sources: list[str] = []
+    # Skill signing-key trust list (ErgalicsStudio P0-4). Ed25519 key fingerprints
+    # (``ed25519:<sha256(pub)[:32]>``) whose signatures confer ORIGIN trust on a
+    # skill manifest. ORTHOGONAL to trusted_skill_sources (source URL) and to the
+    # approval handshake: a valid signature proves who signed these exact bytes,
+    # never behavior safety, and never loosens a permission (signature ⊥ permission).
+    # A public demo key is structurally barred from trust regardless of this list.
+    # POLYNOIA_TRUSTED_SKILL_SIGNING_KEYS='["ed25519:…"]'.
+    trusted_skill_signing_keys: list[str] = []
     db_url: str = f"sqlite+aiosqlite:///{Path.home() / '.polynoia' / 'polynoia.db'}"
     files_dir: Path = Path.home() / ".polynoia" / "files"
     sandbox_root: Path = Path.home() / "sandbox" / "polynoia"
