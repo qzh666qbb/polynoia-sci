@@ -48,7 +48,7 @@ description: 结构化学术写作流水线：澄清 brief → 多视角大纲�
 **先跑确定性脚本**（不占上下文）：`python scripts/consistency_check.py <稿件> [--bib refs.bib] [--glossary terms.txt] --out consistency.json`。它机械比对引用键↔文献表（dangling/uncited）、编号引用 [n] 越界、LaTeX `\label`/`\ref`（未定义引用/重复标签）、冻结术语表的缺失与变体拼写，输出 JSON 报告（exit 1 = 有硬伤）。先修掉报告里的硬伤，再做下面的人工/LLM 判断项：
 
 1. 术语/记号全文一致（并行分节必查漂移；脚本 glossary_variants 是线索，最终由人/LLM 裁定是否统一）；
-2. 图表与正文数字一致（每个数字 ↔ run_id/证据块）；
+2. 图表与正文数字一致（每个数字 ↔ run_id/证据块）；出版图的机器可判定投稿规范（dpi/字体嵌入/字号/版心/标签/溯源）另过 scientific-delivery 的 `check_figure` 预检，缺失字段标 unknown 不伪造通过；
 3. 引用编号与参考文献表一致（脚本比对 + `verify_citations` 传 inline_keys 查真实性）；
 4. 摘要与结论对齐，主张不超出冻结边界；
 5. 语言润色：改善衔接与措辞，**不改技术含义**；中英混排遵循用户指定语言。
@@ -68,7 +68,7 @@ description: 结构化学术写作流水线：澄清 brief → 多视角大纲�
 
 **持久产物**：brief decision、冻结大纲 + 写作契约（引文件路径）、分节稿件（workspace 版本史）、`reviews/round-N.md`、`consistency.json`、BibTeX、AI-DISCLOSURE sidecar。上游 = experiment-data 的报告/对齐表（理工）或 literature-review 的证据矩阵（综述）。
 
-**下游交接（只建议，不自动跳）**：终稿经人审批后——①需要 LaTeX/PDF/出版图表/海报 → **scientific-delivery**（交接物 = 终稿路径 + 冻结契约（venue/引用体系）+ BibTeX + 图表与 run_id 索引 + 评审记录；排版不重新发明内容）；②markdown/docx 即终态 → 直接交付归档。外发（投稿/上传）永远人工确认。
+**下游交接（只建议，不自动跳）**：终稿经人审批后——①需要 LaTeX/PDF/出版图表/海报 → **scientific-delivery**（交接物 = 终稿路径 + 冻结契约（venue/引用体系）+ BibTeX + 图表与 run_id 索引 + 评审记录；排版不重新发明内容；出版图套 venue matplotlib 模板产真矢量 PDF 并过 `check_figure` 投稿预检）；②markdown/docx 即终态 → 直接交付归档。外发（投稿/上传）永远人工确认。
 
 **阶段标记**：本技能进行中 `set_stage('writing')`；终稿批准、人确认走排版后设 `delivery`。写作/交付阶段记忆注入优先产物证据索引。
 

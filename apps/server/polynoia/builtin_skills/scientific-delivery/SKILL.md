@@ -30,6 +30,17 @@ description: 学术交付物排版与出版级图表：LaTeX 论文/PDF（venue 
 - **自包含**：坐标轴有标签+单位，图例清晰不遮数据，caption 说明图在证明什么（对应哪条主张/假设）；一眼可读出主信息。
 - **完成前核查**：图型匹配研究问题；跨图颜色语义一致；源数据路径与生成脚本路径已知；能从落盘文件一键重生成。
 
+### 机器可判定投稿预检（check_figure，只读）
+
+上面的出版规范里，**能机器判定的部分交给 `check_figure`**，不靠 eyeball；不能机器判定的（图型是否匹配研究问题、视觉层次、转述忠实度）仍是人/LLM 判断，脚本通过不代替这些。
+
+- **套 venue 模板产图**：调 `check_figure` 传 `template`（`ieee`/`elsevier`/`nature`/`generic`，或自定义 config 对象）+ `columns`（1 单栏 / 2 双栏），返回 `rcparams` 与 `template_code`——一段可直接粘贴的**宿主 matplotlib** 片段：mm 版心换算的 figsize、最小字号 pt、`pdf.fonttype=42`/`ps.fonttype=42`（嵌真字体、可编辑非 Type-3 栅格）、`svg.fonttype="none"`（文字保持文字）、Okabe-Ito 色盲安全色环。**宿主 matplotlib 产真矢量 PDF——不借鉴 Ergalics「PDF 内嵌同 dpi 栅格」的妥协**。模板是忠实起点：真实 run 数据 / run_id / 源数据与脚本路径由 agent 填，不手绘/编造数据点。
+- **sidecar 元数据**：模板片段同时落一个 `<图名>.json` sidecar（format/width_mm/min_font_pt/fonts_embedded/color_mode/axis_labels_present/units_present/run_id/source_data/script…）。`check_figure` 传 `figure_path` 时**自动发现同名 `.json`**（或显式传 `sidecar_path`）；PNG 的 dpi/像素尺寸/色模式在边界从文件头解析，无需 sidecar。inline `meta` 优先级最高，但**真实文件扩展名是 format 的权威**（sidecar 不能把磁盘上的 .png 谎报成 pdf）。
+- **四组规则**：image（格式白名单、位图 dpi 下限〔线稿 600 / 半色调 300〕、色模式、版心宽度）、annotation（面板数钳 20、a/b/c 标签序列、误差条含义 sd/sem/ci95 + n、显著性检验名）、text（最小字号 pt、PDF/EPS 字体嵌入、坐标轴标签 + 单位）、metadata（run_id / source_data / script 溯源、caption）。**每个不合格项带 `fix_key` + `locator`**（元数据字段 / 控件 id），UI 可据此跳到修复点。多面板用 `compose_grid`/`panel_labels`（**钳 20 防恶意 spec**）、`escape_tag`（标签转义防注入）。
+- **诚实边界（绝不夸大）**：预检**只对给到的元数据机器可判定**——缺失字段报 `*_unknown`（INFO），**绝不伪造为通过**；`ok` 仅表示「无 ERROR 级缺陷」，warning/info 是建议、**不阻断交付**；期刊栏宽/阈值是标准版心与**建议性下限、是起点**，权威以 venue**当前**作者指南为准，agent 须核对。预检**只报告，永不改图、永不门禁交付**——由人定夺。
+- **图注起草（draft_caption，无 LLM）**：传 `caption_stats`（mean/sd/sem/ci/n/groups/test/p/trend）+ `caption_label`/`caption_title`，纯模板填充叙事——**只叙述给到的数字，不发明任何未提供的发现/显著性/趋势**。
+- **落账与渲染**：把返回 artifact 存 `analysis/figure-check-<name>.json`，实验数据面板只读渲染**四组预检清单**（fix_key/locator/severity，unknown 灰显）；再调 `record_run`（`source=figure`，`inputs`=源数据 ref，`outputs`=图 + sidecar + 预检 artifact），让「这张图由哪次 run、基于哪个数据版本产出、过没过投稿预检」可血缘溯源。
+
 ## 三、学术海报
 
 - 网格布局（常见 3–4 栏），视觉层级：标题→问题→方法→关键结果图→结论→参考文献/QR。
@@ -40,8 +51,8 @@ description: 学术交付物排版与出版级图表：LaTeX 论文/PDF（venue 
 ## 验证与交付
 
 1. LaTeX 编译通过、零 undefined 引用；`consistency_check.py` exit 0；`verify_citations` 通过。
-2. 每张图 ↔ run_id/脚本/源数据可核对；图表数字与正文一致（精修清单第 2 项）。
-3. 交付物清单：PDF/LaTeX 源 + `.bib` + 图（矢量+脚本+源数据）+ 海报（如适用）+ 评审记录。
+2. 每张图 ↔ run_id/脚本/源数据可核对；图表数字与正文一致（精修清单第 2 项）；投稿图过 `check_figure` 预检（ERROR 级缺陷修到 0，warning/info 如实呈现给人定夺，缺失字段标 unknown 不伪造通过）。
+3. 交付物清单：PDF/LaTeX 源 + `.bib` + 图（矢量+脚本+源数据+sidecar+`figure-check-*.json` 预检 artifact）+ 海报（如适用）+ 评审记录。
 4. 协调者验收后统一 `present`；外发（投稿/上传/分享）类动作必须人工确认。
 5. **AI 生成披露（蓝图 §9，默认开·可关）**：稿件内加披露小节（LaTeX `\section*{AI 生成披露}`：生成方式=AI 辅助起草·人类始终在环、生成者、日期、人工评审状态、数据不出本机）；`present` 时平台默认附披露记录 + `AI-DISCLOSURE.md` sidecar，终稿批准后传 `ai_disclosure={"human_review":{"status":"approved","ref":"<G14 或决定 id>"}}`，用户显式退出才传 `false`。**未真批准不得写"已批准"**；传播/投稿按目标刊物与行业共识（Sakana 条款）显著声明 AI 辅助。
 
@@ -59,3 +70,4 @@ description: 学术交付物排版与出版级图表：LaTeX 论文/PDF（venue 
 - 不扩大冻结契约的主张边界；排版美化不改技术含义。
 - 色盲安全与误差条/显著性定义不可省；未定义的不画。
 - 模板/引用体系以冻结契约与 venue 官方为准，不自造版式。
+- 投稿预检只对给定元数据机器可判定：缺失字段标 `*_unknown`，绝不伪造通过；预检只建议、永不改图或门禁交付；期刊栏宽/阈值是建议起点，须核对 venue 当前指南。图注只叙述给定数字，不发明发现。

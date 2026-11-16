@@ -30,6 +30,9 @@ from polynoia.sandbox import Sandbox
     ("auto", "network", {"url": "https://example.com"}, True),
     ("manual", "dispatch", {}, False),
     ("manual", "ask_user", {}, False),
+    ("manual", "check_figure", {"figure_path": "analysis/fig1.pdf"}, False),
+    ("auto", "check_figure", {"figure_path": ".ssh/fig.png"}, True),
+    ("auto", "check_figure", {"sidecar_path": "creds/key.pem"}, True),
     ("full_access", "write", {"path": ".env"}, False),
     ("full_access", "bash", {"command": "python analysis.py"}, False),
 ])
@@ -114,6 +117,8 @@ def ctx(tmp_path):
     ("glob", {"path": "../", "pattern": "*"}),
     ("bash", {"command": "pkill python"}),
     ("run_background", {"command": "shutdown now"}),
+    ("check_figure", {"figure_path": "../outside.png"}),
+    ("check_figure", {"sidecar_path": "/etc/passwd"}),
 ])
 def test_hard_preflight_never_depends_on_approval_mode(ctx, tool, args):
     with pytest.raises((ApprovalDeniedError, PermissionError)):

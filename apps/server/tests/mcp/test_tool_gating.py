@@ -45,8 +45,9 @@ RETRIEVE = {"read", "grep", "glob"}
 RECALL = {"recall"}
 LITERATURE = {"search_literature", "verify_citations", "search_papers"}
 # Read-only experiment validation (metric contract + data quality + schema
-# inference + auditable ETL) rides every builder tier (incl. workers).
-METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl"}
+# inference + auditable ETL + figure submission precheck) rides every builder
+# tier (incl. workers).
+METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure"}
 # Read-only benchmark-task catalog — selection advice for everyone.
 BENCH = {"search_benchmarks"}
 # WRITE the structured experiment ledger (record_run) — a benign platform-internal
@@ -321,6 +322,20 @@ def test_run_etl_is_read_only_all_tiers():
     assert holders == {"orchestrator", "generalist", "group_member"}
     assert "run_etl" not in DANGEROUS
     assert TOOL_REGISTRY["run_etl"].is_concurrent_safe is True
+
+
+def test_check_figure_is_read_only_all_tiers():
+    """check_figure (ErgalicsStudio P1-1) is a read-only submission precheck: it
+    reads a figure's header/sidecar metadata and returns four rule-group verdicts +
+    a venue matplotlib template, editing nothing and gating no delivery (warnings/
+    info advise; an absent field is *_unknown, never a fabricated pass). Every role
+    that can produce a figure must be able to precheck it, so it rides all three
+    tiers and is concurrency-safe — pin the holder set and the read-only flag so a
+    refactor cannot quietly restrict it or leak it into a write bucket."""
+    holders = {role for role in ROLE_TOOLS if "check_figure" in ROLE_TOOLS[role]}
+    assert holders == {"orchestrator", "generalist", "group_member"}
+    assert "check_figure" not in DANGEROUS
+    assert TOOL_REGISTRY["check_figure"].is_concurrent_safe is True
 
 
 def test_record_run_rides_all_tiers_but_is_not_dangerous():

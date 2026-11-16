@@ -111,6 +111,8 @@ df = pd.read_csv(RAW)
 
 **每张图完成前自查**：图型匹配研究问题；标签/单位/基线明确；跨图颜色语义一致；源数据路径已知；生成脚本路径已知；能从落盘文件一键重生成；按真实缩放后仍可读；一眼能看出主信息。
 
+**机器可判定投稿预检（check_figure，只读）**：论文图在自查之外调 `check_figure` 把投稿规范变成结构化证据。产图时传 `template`（`ieee`/`elsevier`/`nature`/`generic` 或自定义 config）+ `columns`（1/2），拿返回的 `template_code`（宿主 matplotlib 片段：mm 版心 figsize、最小字号、`pdf.fonttype=42` **真矢量 PDF** 嵌字体、Okabe-Ito 色环）套着画——**不借鉴 Ergalics「PDF 内嵌栅格」妥协**。模板同时落 `<图名>.json` sidecar；预检传 `figure_path`（自动发现同名 sidecar，PNG 的 dpi/尺寸/色模式从文件头解析）或 inline `meta`。返回四组规则 verdict（image/annotation/text/metadata），**每个不合格项带 `fix_key`+`locator`** 可定位修复。口径与红线：**只对给定元数据机器可判定**——缺失字段报 `*_unknown`（INFO）**绝不伪造通过**；`ok` 仅「无 ERROR 级缺陷」，warning/info 建议**不阻断**；期刊栏宽/阈值是**建议起点**须核对 venue 当前指南；预检**只报告不改图、不门禁交付**。`caption_stats` 可纯模板起草图注（**无 LLM，只叙述给定数字不发明发现**）。把 artifact 存 `analysis/figure-check-<name>.json`（实验数据面板只读渲染四组预检清单），再调 `record_run`（`source=figure`）接血缘。详见 scientific-delivery §二。
+
 ### 阶段 6 · 报告与交付
 报告**结论先行**：
 1. 关键发现（1–3 条，每条附统计证据与来源 run_id）；

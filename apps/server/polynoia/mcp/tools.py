@@ -2498,6 +2498,179 @@ class _RunEtlTool(_ToolBase):
         return etl.pipeline_artifact(steps, result, dialects=dialects, row_cap=cap)
 
 
+class _CheckFigureTool(_ToolBase):
+    name = "check_figure"
+    is_concurrent_safe = True  # read-only precheck; never edits the figure or writes files
+    description = (
+        "Machine-decidable SUBMISSION PRECHECK for a publication figure + a venue "
+        "matplotlib template. Reads a figure file (format from the extension; PNG "
+        "dpi/pixel-size/color-mode parsed from the header at the boundary) and/or its "
+        "JSON metadata sidecar (auto-discovered as <figure stem>.json, or pass "
+        "sidecar_path), plus inline meta overrides. Runs four rule groups — image "
+        "(format whitelist, raster dpi floor, color mode, column width), annotation "
+        "(panel-count clamp 20, a/b/c labels, error-bar meaning + n, significance "
+        "test), text (min font pt, PDF/EPS font embed, axis labels + units), metadata "
+        "(run_id / source_data / script provenance, caption) — each failing item "
+        "carrying a fix_key + locator so a UI can jump to the fix. template "
+        "(ieee/elsevier/nature/generic or a custom config) also returns ready-to-paste "
+        "host matplotlib code exporting TRUE VECTOR PDF with embedded fonts "
+        "(pdf.fonttype=42) + the Okabe-Ito colorblind-safe cycle. caption_stats drafts "
+        "a caption from the given numbers (NO LLM, invents nothing). HONEST: only "
+        "machine-decidable over the metadata given — an absent field is *_unknown "
+        "(INFO), NEVER a fabricated pass; ok means no ERROR-grade defect (warnings/info "
+        "advise, never gate delivery); journal widths/thresholds are advisory starting "
+        "points to confirm against the venue's CURRENT guidelines. This never edits the "
+        "figure or writes files. Save the artifact as analysis/figure-check-<name>.json; "
+        "record_run(source=figure) binds the figure to the lineage ledger."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "figure_path": {
+                "type": "string",
+                "description": "Workspace path to the figure (.pdf/.svg/.eps/.png/.tiff/.jpg). Format from the extension; PNG header gives dpi/size/color.",
+            },
+            "sidecar_path": {
+                "type": "string",
+                "description": "Workspace path to the figure's JSON metadata sidecar. Auto-discovered as <figure stem>.json when omitted.",
+            },
+            "meta": {
+                "type": "object",
+                "description": "Inline metadata overrides (highest precedence): dpi, width_mm, min_font_pt, fonts_embedded, color_mode, panel_count, panel_labels, has_error_bars, error_bar_kind, n, significance_marked, significance_test, axis_labels_present, units_present, run_id, source_data, script, caption, art_kind, pdf_is_raster.",
+            },
+            "template": {
+                "type": ["string", "object"],
+                "description": "Venue name (ieee/elsevier/nature/generic) or a custom config object. When given, also returns matplotlib template code + rcParams.",
+            },
+            "columns": {
+                "type": "integer",
+                "enum": [1, 2],
+                "description": "Single (1) or double (2) column layout for the matplotlib template (default 1).",
+            },
+            "caption_stats": {
+                "type": "object",
+                "description": "Stats to narrate into a caption (mean/sd/sem/ci/n/groups/test/p/trend). NO LLM — only the given numbers.",
+            },
+            "caption_label": {
+                "type": "string",
+                "description": "Figure/panel label for the drafted caption (e.g. '1' or '2a').",
+            },
+            "caption_title": {
+                "type": "string",
+                "description": "Short title for the drafted caption.",
+            },
+        },
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research import figure_check as fc
+
+        figure_path = args.get("figure_path")
+        sidecar_path = args.get("sidecar_path")
+        inline_raw = args.get("meta")
+        if inline_raw is not None and not isinstance(inline_raw, dict):
+            return {"kind": "error", "error": "meta must be an object"}
+        inline = inline_raw or {}
+        if figure_path is None and sidecar_path is None and inline_raw is None:
+            return {"kind": "error", "error": "provide figure_path, sidecar_path, or inline meta"}
+
+        # ── figure file: format from the real extension; PNG header facts ──────
+        file_derived: dict[str, Any] = {}
+        ext: str | None = None
+        path = None
+        if figure_path is not None:
+            if not isinstance(figure_path, str) or not figure_path.strip():
+                return {"kind": "error", "error": "figure_path must be a non-empty string"}
+            path = ctx._resolve_read(figure_path)
+            if not path.is_file():
+                return {"kind": "error", "error": f"figure file not found: {figure_path}"}
+            ext = path.suffix.lower().lstrip(".")
+            file_derived["format"] = ext
+            if ext == "png":
+                try:
+                    with path.open("rb") as fh:
+                        head = fh.read(65536)  # header chunks precede IDAT; bounded read
+                except OSError as exc:
+                    return {"kind": "error", "error": f"cannot read {figure_path}: {exc}"}
+                file_derived.update(fc.png_metadata(head))
+
+        def _read_sidecar(raw_path: str) -> tuple[dict[str, Any] | None, str | None]:
+            sp = ctx._resolve_read(raw_path)
+            if not sp.is_file():
+                return None, f"sidecar not found: {raw_path}"
+            if sp.stat().st_size > 5_000_000:
+                return None, f"sidecar too large (>5MB): {raw_path}"
+            try:
+                obj = _json.loads(sp.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
+                return None, f"cannot read sidecar {raw_path}: {exc}"
+            if not isinstance(obj, dict):
+                return None, f"sidecar must be a JSON object: {raw_path}"
+            return obj, None
+
+        # ── sidecar: explicit, else auto-discover <figure stem>.json ───────────
+        sidecar_meta: dict[str, Any] = {}
+        used_sidecar: str | None = None
+        if sidecar_path is not None:
+            if not isinstance(sidecar_path, str) or not sidecar_path.strip():
+                return {"kind": "error", "error": "sidecar_path must be a non-empty string"}
+            obj, e = _read_sidecar(sidecar_path)
+            if e:
+                return {"kind": "error", "error": e}
+            sidecar_meta, used_sidecar = obj, sidecar_path
+        elif path is not None:
+            auto = path.with_suffix(".json")
+            if auto.is_file():
+                obj, e = _read_sidecar(str(auto))
+                if e:
+                    return {"kind": "error", "error": e}
+                sidecar_meta, used_sidecar = obj, str(auto)
+
+        # precedence: inline > sidecar > file-derived; the real extension is the
+        # authoritative format (a sidecar cannot claim pdf for a .png on disk).
+        meta: dict[str, Any] = {**file_derived, **sidecar_meta, **inline}
+        if ext is not None:
+            meta["format"] = ext
+
+        template = args.get("template")
+        if template is not None and not isinstance(template, (str, dict)):
+            return {"kind": "error", "error": "template must be a venue name string or a config object"}
+        columns = args.get("columns", 1)
+        if not isinstance(columns, int) or isinstance(columns, bool) or columns not in (1, 2):
+            return {"kind": "error", "error": "columns must be 1 (single) or 2 (double)"}
+
+        result = fc.check_figure(meta, template=template)
+
+        caption: str | None = None
+        caption_stats = args.get("caption_stats")
+        if caption_stats is not None:
+            if not isinstance(caption_stats, dict):
+                return {"kind": "error", "error": "caption_stats must be an object"}
+            label = args.get("caption_label")
+            title = args.get("caption_title")
+            if label is not None and not isinstance(label, str):
+                return {"kind": "error", "error": "caption_label must be a string"}
+            if title is not None and not isinstance(title, str):
+                return {"kind": "error", "error": "caption_title must be a string"}
+            caption = fc.draft_caption(caption_stats, label=label, title=title)
+        elif isinstance(meta.get("caption"), str):
+            caption = meta["caption"]
+
+        artifact = fc.figure_artifact(meta, result, caption=caption)
+        if used_sidecar is not None:
+            artifact["sidecar_path"] = used_sidecar
+        # An unknown template name is advisory (check_figure reports template_unknown
+        # INFO + generic fallback), so skip code generation rather than fail the call.
+        if template is not None:
+            rc = fc.matplotlib_rcparams(template, columns=columns)
+            if not rc.is_err:
+                artifact["rcparams"] = rc.unwrap()
+                code = fc.matplotlib_template_code(template, columns=columns)
+                if not code.is_err:
+                    artifact["template_code"] = code.unwrap()
+        return artifact
+
+
 class _RecordRunTool(_ToolBase):
     name = "record_run"
     # Mutating ledger write — a concurrency barrier (like report/remember), NOT
@@ -3888,6 +4061,7 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _CheckDataQualityTool,
         _InferSchemaTool,
         _RunEtlTool,
+        _CheckFigureTool,
         _RecordRunTool,
         _SearchBenchmarksTool,
         _SearchLiteratureTool,
@@ -3925,9 +4099,10 @@ _LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ
 # READ-ONLY experiment validation — everyone who can run an experiment must be
 # able to check its submission against the frozen baseline contract (check_metrics),
 # its raw data against declarative quality expectations (check_data_quality),
-# infer its schema + drift vs a baseline (infer_schema), and tidy its data through
-# an auditable, code-exporting step chain (run_etl) instead of opaque bash.
-_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl"}
+# infer its schema + drift vs a baseline (infer_schema), tidy its data through
+# an auditable, code-exporting step chain (run_etl) instead of opaque bash, and
+# precheck a publication figure against venue submission rules (check_figure).
+_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure"}
 # WRITE the structured experiment ledger (record_run) — everyone who can run an
 # experiment must be able to record it (the lineage source of truth). A mutating
 # barrier, but a benign platform-internal write (like remember/report), so it rides
