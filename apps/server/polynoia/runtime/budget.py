@@ -25,7 +25,9 @@ with no budget loads once and is then a no-op.
 from __future__ import annotations
 
 import logging
+import os
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from polynoia.storage import repo as storage_repo
@@ -39,6 +41,78 @@ _KEY_PREFIX = "budget:"
 # conv_id → stored state dict (or None = "checked, no budget"). The None sentinel
 # means the metering hook can skip a conv without re-hitting the DB every turn.
 _CACHE: dict[str, dict | None] = {}
+
+# ── Model price table (CogitoAgent P0-3 借鉴) ───────────────────────────
+# USD per 1M tokens (input, output). Representative public list prices — these
+# WILL go stale. Override globally via POLYNOIA_MODEL_PRICE_IN / _OUT (USD per
+# 1M tokens). A model with no price yields cost=None (honest unknown, never
+# fabricated); the turn is still metered for tokens/wall-clock/runs.
+MODEL_PRICES: dict[str, tuple[float, float]] = {
+    "claude-3-5-sonnet": (3.0, 15.0),
+    "claude-3-5-haiku": (0.8, 4.0),
+    "claude-3-opus": (15.0, 75.0),
+    "claude-sonnet-4": (3.0, 15.0),
+    "claude-opus-4": (15.0, 75.0),
+    "claude-haiku-4": (1.0, 5.0),
+    "gpt-4o": (2.5, 10.0),
+    "gpt-4o-mini": (0.15, 0.6),
+    "gpt-4.1": (2.0, 8.0),
+    "gpt-4.1-mini": (0.4, 1.6),
+    "gpt-4.1-nano": (0.1, 0.4),
+    "o3": (2.0, 8.0),
+    "o4-mini": (1.1, 4.4),
+}
+_WARNED_UNKNOWN_MODELS: set[str] = set()
+
+
+def _price_for(model_id: str | None) -> tuple[float, float] | None:
+    """Resolve (input, output) USD-per-1M price. Env override wins; else exact
+    then prefix match (dated suffixes like ``-20250514``). None when unknown."""
+    env_in = os.environ.get("POLYNOIA_MODEL_PRICE_IN")
+    env_out = os.environ.get("POLYNOIA_MODEL_PRICE_OUT")
+    if env_in is not None and env_out is not None:
+        try:
+            return (float(env_in), float(env_out))
+        except ValueError:
+            logger.warning("invalid POLYNOIA_MODEL_PRICE_IN/OUT override; ignoring")
+    if not model_id:
+        return None
+    key = model_id.strip().lower()
+    if key in MODEL_PRICES:
+        return MODEL_PRICES[key]
+    for name, price in MODEL_PRICES.items():
+        if key.startswith(name):
+            return price
+    return None
+
+
+def estimate_cost(model_id: str | None, usage: dict[str, Any] | None) -> float | None:
+    """USD cost from input/output tokens x price. Returns None when the price is
+    unknown OR usage lacks the input/output split — honest unknown, never a
+    fabricated number (a total-only token count cannot be priced accurately)."""
+    price = _price_for(model_id)
+    if price is None or not isinstance(usage, dict):
+        return None
+    inp = usage.get("input_tokens")
+    out = usage.get("output_tokens")
+    if not isinstance(inp, (int, float)) or not isinstance(out, (int, float)):
+        return None
+    pin, pout = price
+    return round((float(inp) * pin + float(out) * pout) / 1_000_000, 6)
+
+
+def _warn_unknown_cost(model_id: str | None) -> None:
+    key = model_id or "<unknown>"
+    if key not in _WARNED_UNKNOWN_MODELS:
+        _WARNED_UNKNOWN_MODELS.add(key)
+        logger.warning(
+            "no price for model %r; cost_usd marked unknown (not fabricated). "
+            "Set POLYNOIA_MODEL_PRICE_IN/OUT to override.", key,
+        )
+
+
+def _utc_day(ts: float) -> str:
+    return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d")
 
 
 def _key(conv_id: str) -> str:
@@ -90,9 +164,11 @@ def _new_state(scope: str, token_cap: int, wall_clock_cap_s: int, run_cap: int) 
         "run_cap": max(int(run_cap), 0),
         "tokens_used": 0,
         "cost_usd": 0.0,
+        "cost_unknown_turns": 0,
         "wall_clock_s": 0.0,
         "runs_used": 0,
         "ledger": [],
+        "daily": {},
         "approvals": [],
         "exhausted_notified": False,
         "created_at": time.time(),
@@ -130,11 +206,17 @@ async def record_turn(
     usage: dict[str, Any] | None = None,
     cost_usd: float = 0.0,
     duration_ms: int = 0,
+    model_id: str | None = None,
 ) -> None:
     """Meter one completed turn. No-op (cheap) when the conv has no budget.
 
     Called from the unified transport on every ``turn.completed``. Best-effort:
     a metering failure must never break the agent's turn.
+
+    Cost honesty (CogitoAgent P0-3): an explicit adapter-provided ``cost_usd``
+    wins; otherwise it is estimated from the price table. When no price is known
+    the turn's cost is ``None`` (unknown) — counted in ``cost_unknown_turns`` and
+    warned once — never fabricated. Tokens/wall-clock/runs are always metered.
     """
     state = await _load(conv_id)
     if state is None:
@@ -142,20 +224,50 @@ async def record_turn(
     try:
         tokens = _tokens_from_usage(usage)
         duration_s = max(float(duration_ms), 0.0) / 1000.0
+        explicit = float(cost_usd or 0.0)
+        if explicit > 0:
+            turn_cost: float | None = explicit
+        else:
+            turn_cost = estimate_cost(model_id, usage)
+        cost_known = turn_cost is not None
+        if not cost_known:
+            _warn_unknown_cost(model_id)
+
         state["tokens_used"] = int(state.get("tokens_used", 0)) + tokens
-        state["cost_usd"] = round(float(state.get("cost_usd", 0.0)) + float(cost_usd or 0.0), 6)
+        if cost_known:
+            state["cost_usd"] = round(float(state.get("cost_usd", 0.0)) + turn_cost, 6)
+        else:
+            state["cost_unknown_turns"] = int(state.get("cost_unknown_turns", 0)) + 1
         state["wall_clock_s"] = round(float(state.get("wall_clock_s", 0.0)) + duration_s, 3)
         state["runs_used"] = int(state.get("runs_used", 0)) + 1
+
+        now = time.time()
         ledger = state.setdefault("ledger", [])
         ledger.append({
-            "ts": time.time(),
+            "ts": now,
             "agent_id": agent_id,
+            "model": model_id,
             "tokens": tokens,
-            "cost_usd": round(float(cost_usd or 0.0), 6),
+            "cost_usd": round(turn_cost, 6) if cost_known else None,
+            "cost_known": cost_known,
             "duration_s": round(duration_s, 3),
         })
         if len(ledger) > MAX_LEDGER_ENTRIES:
             del ledger[: len(ledger) - MAX_LEDGER_ENTRIES]
+
+        # Cross-day archive accumulated in the existing KV state (no new table);
+        # survives ledger truncation so daily history is not capped at 200 turns.
+        day = _utc_day(now)
+        daily = state.setdefault("daily", {})
+        bucket = daily.setdefault(day, {
+            "day": day, "tokens": 0, "cost_usd": 0.0, "runs": 0, "cost_unknown_turns": 0,
+        })
+        bucket["tokens"] += tokens
+        bucket["runs"] += 1
+        if cost_known:
+            bucket["cost_usd"] = round(bucket["cost_usd"] + turn_cost, 6)
+        else:
+            bucket["cost_unknown_turns"] += 1
         await _persist(conv_id, state)
     except Exception:  # noqa: BLE001
         logger.debug("budget metering failed for %s", conv_id, exc_info=True)
@@ -207,6 +319,10 @@ async def check(conv_id: str) -> dict:
             "wall_clock_s": state["wall_clock_s"],
             "runs": state["runs_used"],
         },
+        # cost_usd is only a LOWER BOUND when some turns had no price. Never
+        # present a partial sum as the total (CogitoAgent P0-3 honesty rule).
+        "cost_complete": int(state.get("cost_unknown_turns", 0)) == 0,
+        "cost_unknown_turns": int(state.get("cost_unknown_turns", 0)),
         "remaining": _remaining(state),
         "exhausted_notified": bool(state.get("exhausted_notified")),
     }
@@ -257,5 +373,22 @@ async def view(conv_id: str) -> dict:
     return {
         **chk,
         "ledger": state.get("ledger", []),
+        "daily": _sorted_daily(state),
         "approvals": state.get("approvals", []),
     }
+
+
+def _sorted_daily(state: dict) -> list[dict]:
+    daily = state.get("daily") or {}
+    return [daily[k] for k in sorted(daily)]
+
+
+async def daily_history(conv_id: str) -> list[dict]:
+    """Per-day consumption buckets (oldest first), surviving ledger truncation.
+
+    Read-only aggregation for the cost-deviation signal; empty when no budget.
+    """
+    state = await _load(conv_id)
+    if state is None:
+        return []
+    return _sorted_daily(state)

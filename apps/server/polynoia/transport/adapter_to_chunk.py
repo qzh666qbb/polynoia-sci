@@ -78,6 +78,7 @@ async def adapter_events_to_chunks(
     """
     started_msg = False
     meta_emitted = False
+    session_model: str | None = None
     open_text_parts: set[str] = set()
     open_reasoning_parts: set[str] = set()
 
@@ -85,6 +86,7 @@ async def adapter_events_to_chunks(
         t = ev.type
 
         if t == "session.started":
+            session_model = getattr(ev, "model", None) or session_model
             # Emit message-metadata once at the very start of the stream
             if not meta_emitted:
                 yield encode_chunk(
@@ -277,6 +279,7 @@ async def adapter_events_to_chunks(
                     usage=getattr(ev, "usage", None),
                     cost_usd=getattr(ev, "cost_usd", 0.0),
                     duration_ms=getattr(ev, "duration_ms", 0),
+                    model_id=getattr(ev, "model", None) or session_model,
                 )
             except Exception:  # noqa: BLE001 — metering must not break streaming
                 pass

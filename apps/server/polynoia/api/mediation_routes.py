@@ -52,6 +52,18 @@ async def list_conversation_mediator_sessions(conv_id: str):
     return {"sessions": await inspector.list_sessions(conv_id)}
 
 
+@router.get("/api/conversations/{conv_id}/cost-signal")
+async def get_conversation_cost_signal(conv_id: str):
+    """Read-only cost-deviation hint for a conversation (CogitoAgent P0-3).
+
+    Recomputed live from the budget daily buckets; ``signal`` is null when there
+    is no deviation or insufficient history. Never gates — a hint, not a verdict.
+    """
+    from polynoia.mediation.cost_signal import observe_cost_signal
+
+    return {"signal": await observe_cost_signal(conv_id)}
+
+
 @router.get("/api/mediation/runs/{run_id}/trace")
 async def get_run_trace(run_id: str, branch_id: str | None = None, through_seq: int | None = None):
     """Authorized Trace projections + frames for a Run (read-only)."""

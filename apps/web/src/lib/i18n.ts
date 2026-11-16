@@ -1641,6 +1641,13 @@ const STR = {
 		zh: "中介与重启恢复尚未接入真实会话执行，面板可能恒空；当前仅在 benchmark 底座中验证。",
 		en: "Mediation and restart recovery are not yet wired into live conversation runs, so this panel may stay empty; currently validated only in the benchmark harness.",
 	},
+	costSignalTitle: { zh: "成本偏离提示", en: "Cost deviation hint" },
+	costSignalHint: {
+		zh: "只读提示，不阻断执行：今日成本",
+		en: "Read-only hint, does not block execution: today's cost",
+	},
+	costSignalMedian: { zh: "历史中位数", en: "historical median" },
+	costSignalDays: { zh: "天样本", en: "day samples" },
 	mediatorSession: { zh: "中介会话", en: "Mediator session" },
 	modeOff: { zh: "关闭", en: "Off" },
 	modeShadow: { zh: "影子", en: "Shadow" },

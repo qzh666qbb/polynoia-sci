@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type {
 	CheckpointCard,
+	CostSignal,
 	InterventionSummary,
 	MediatorUtterance,
 } from "../../lib/types";
@@ -14,6 +15,7 @@ vi.mock("../../store", () => ({
 
 import {
 	CheckpointCardView,
+	CostSignalChip,
 	InterventionRow,
 	UtteranceRow,
 } from "./MediationPanel";
@@ -241,5 +243,36 @@ describe("UtteranceRow", () => {
 		const html = renderToStaticMarkup(<UtteranceRow u={u({ model_id: "gpt-4o" })} />);
 		expect(html).toContain("gpt-4o");
 		expect(html).not.toContain("确定性回退");
+	});
+});
+
+describe("CostSignalChip · read-only hint (CogitoAgent P0-3)", () => {
+	const sig = (over: Partial<CostSignal> = {}): CostSignal => ({
+		conv_id: "c1",
+		day: "2026-11-13",
+		kind: "cost_deviation",
+		severity: "warning",
+		current_cost_usd: 0.1,
+		baseline_median_usd: 0.01,
+		ratio: 10,
+		threshold: 3,
+		sample_size: 3,
+		note: "只读提示：今日成本显著高于历史中位数，不阻断执行",
+		...over,
+	});
+
+	it("renders the deviation ratio and the does-not-block hint", () => {
+		const html = renderToStaticMarkup(<CostSignalChip signal={sig()} lang="zh" />);
+		expect(html).toContain('data-testid="mediation-cost-signal"');
+		expect(html).toContain("成本偏离提示");
+		expect(html).toContain("10×");
+		expect(html).toContain("不阻断执行");
+		expect(html).toContain("历史中位数");
+	});
+
+	it("never renders a blocking/action control — it is a hint, not a gate", () => {
+		const html = renderToStaticMarkup(<CostSignalChip signal={sig()} lang="zh" />);
+		expect(html).not.toContain("<button");
+		expect(html).not.toContain("cp-option");
 	});
 });

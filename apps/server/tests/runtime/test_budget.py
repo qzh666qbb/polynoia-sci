@@ -133,6 +133,104 @@ async def test_set_budget_resets_usage() -> None:
     assert view["used"]["tokens"] == 0 and view["scope"] == "new-batch"
 
 
+# ── cost honesty + daily aggregation (CogitoAgent P0-3) ─────────────
+
+
+def test_estimate_cost_known_model() -> None:
+    # claude-3-5-sonnet: $3 / $15 per 1M tokens.
+    cost = budget.estimate_cost(
+        "claude-3-5-sonnet", {"input_tokens": 1_000_000, "output_tokens": 1_000_000}
+    )
+    assert cost == 18.0
+
+
+def test_estimate_cost_unknown_model_is_none() -> None:
+    assert budget.estimate_cost("totally-made-up-model", {"input_tokens": 10, "output_tokens": 5}) is None
+    assert budget.estimate_cost(None, {"input_tokens": 10, "output_tokens": 5}) is None
+
+
+def test_estimate_cost_total_only_is_none() -> None:
+    # A total-only token count cannot be priced accurately → honest unknown.
+    assert budget.estimate_cost("claude-3-5-sonnet", {"total_tokens": 1000}) is None
+
+
+def test_estimate_cost_env_override(monkeypatch) -> None:
+    monkeypatch.setenv("POLYNOIA_MODEL_PRICE_IN", "1")
+    monkeypatch.setenv("POLYNOIA_MODEL_PRICE_OUT", "2")
+    cost = budget.estimate_cost("any-model", {"input_tokens": 1_000_000, "output_tokens": 1_000_000})
+    assert cost == 3.0
+
+
+def test_estimate_cost_prefix_match() -> None:
+    # Dated suffix resolves to the base model price.
+    cost = budget.estimate_cost(
+        "claude-3-5-sonnet-20250514", {"input_tokens": 1_000_000, "output_tokens": 0}
+    )
+    assert cost == 3.0
+
+
+@pytest.mark.asyncio
+async def test_unknown_cost_counted_not_fabricated() -> None:
+    await budget.set_budget("cu", token_cap=1000)
+    await budget.record_turn(
+        "cu", "a", usage={"input_tokens": 10, "output_tokens": 5}, model_id="mystery"
+    )
+    view = await budget.view("cu")
+    assert view["used"]["cost_usd"] == 0.0
+    assert view["cost_complete"] is False
+    assert view["cost_unknown_turns"] == 1
+    assert view["ledger"][0]["cost_usd"] is None
+    assert view["ledger"][0]["cost_known"] is False
+    # tokens/runs still metered even without a price.
+    assert view["used"]["tokens"] == 15 and view["used"]["runs"] == 1
+
+
+@pytest.mark.asyncio
+async def test_estimated_cost_when_no_explicit() -> None:
+    await budget.set_budget("ce", token_cap=1000)
+    await budget.record_turn(
+        "ce", "a",
+        usage={"input_tokens": 1_000_000, "output_tokens": 0},
+        model_id="claude-3-5-sonnet",
+    )
+    view = await budget.view("ce")
+    assert view["used"]["cost_usd"] == 3.0
+    assert view["cost_complete"] is True
+    assert view["cost_unknown_turns"] == 0
+
+
+@pytest.mark.asyncio
+async def test_explicit_cost_wins_over_estimate() -> None:
+    await budget.set_budget("cx", token_cap=1000)
+    await budget.record_turn(
+        "cx", "a",
+        usage={"input_tokens": 1_000_000, "output_tokens": 0},
+        cost_usd=0.5, model_id="claude-3-5-sonnet",
+    )
+    view = await budget.view("cx")
+    assert view["used"]["cost_usd"] == 0.5  # explicit adapter cost, not the $3 estimate
+
+
+@pytest.mark.asyncio
+async def test_daily_history_accumulates() -> None:
+    await budget.set_budget("cd", token_cap=10_000)
+    await budget.record_turn("cd", "a", usage={"total_tokens": 100}, cost_usd=0.01)
+    await budget.record_turn("cd", "a", usage={"total_tokens": 50}, cost_usd=0.02)
+    hist = await budget.daily_history("cd")
+    assert len(hist) == 1
+    bucket = hist[0]
+    assert bucket["tokens"] == 150 and bucket["runs"] == 2
+    assert bucket["cost_usd"] == 0.03
+    assert bucket["cost_unknown_turns"] == 0
+    # daily also exposed on the full view.
+    assert (await budget.view("cd"))["daily"] == hist
+
+
+@pytest.mark.asyncio
+async def test_daily_history_empty_without_budget() -> None:
+    assert await budget.daily_history("none") == []
+
+
 # ── transport metering hook ─────────────────────────────────────────
 
 
@@ -159,6 +257,32 @@ async def test_transport_meters_turn_completed() -> None:
     assert view["used"]["runs"] == 1
     assert view["used"]["wall_clock_s"] == 1.5
     assert view["used"]["cost_usd"] == 0.02
+
+
+@pytest.mark.asyncio
+async def test_transport_session_model_drives_estimate() -> None:
+    from polynoia.adapters.base import SessionStartedEvent, TurnCompletedEvent
+    from polynoia.transport.adapter_to_chunk import adapter_events_to_chunks
+
+    await budget.set_budget("convM", token_cap=10_000)
+
+    async def _events():
+        yield SessionStartedEvent(
+            session_id="s", cwd="/tmp", agent="writer", model="claude-3-5-sonnet"
+        )
+        yield TurnCompletedEvent(
+            turn_id="t", task_id="x",
+            usage={"input_tokens": 1_000_000, "output_tokens": 0},
+        )
+
+    async for _ in adapter_events_to_chunks(
+        _events(), agent_id="writer", conv_id="convM", is_final=True
+    ):
+        pass
+    view = await budget.view("convM")
+    # No explicit cost → estimated from the session model ($3 / 1M input).
+    assert view["used"]["cost_usd"] == 3.0
+    assert view["cost_complete"] is True
 
 
 @pytest.mark.asyncio

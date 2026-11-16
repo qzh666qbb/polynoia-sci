@@ -851,6 +851,24 @@ def _seed_registry() -> None:
             ordering_key="run_id",
             allowed_consumers=("MediationService", "Benchmark"),
         ),
+        # CogitoAgent P0-3: read-only cost-deviation shadow signal (never gates).
+        EventSpec(
+            event_type="mediation.cost_signal_observed",
+            owner=Owner.MEDIATION,
+            schema_version=1,
+            payload_schema={
+                "conv_id": "str",
+                "day": "str",
+                "current_cost_usd": "float",
+                "baseline_median_usd": "float",
+                "ratio": "float",
+                "threshold": "float",
+                "sample_size": "int",
+            },
+            sensitivity=Sensitivity.INTERNAL,
+            ordering_key="conv_id",
+            allowed_consumers=("MediationService", "UI", "Benchmark"),
+        ),
         # ── U6 Jarvis Checkpoint (§15.4, §16, §17.2, §30 U6) ──
         EventSpec(
             event_type="guidance.requested",

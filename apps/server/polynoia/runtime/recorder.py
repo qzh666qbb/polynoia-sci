@@ -261,6 +261,37 @@ async def observe_ask_registered(
 
 
 @_isolated
+async def observe_cost_signal(*, conv_id: str, signal: dict[str, Any]) -> None:
+    """Bypass-record a read-only cost-deviation observation (CogitoAgent P0-3).
+
+    A shadow signal only — it never gates or blocks the Run. Idempotent per
+    (conv, day) so re-observation does not spam the ledger; the live GET endpoint
+    always recomputes fresh from the budget buckets.
+    """
+    from polynoia.runtime.coordinator import EventStore
+    from polynoia.runtime.events import EventEnvelope
+    from polynoia.storage.db import SessionLocal
+
+    day = signal.get("day") or ""
+    async with SessionLocal() as session:
+        await EventStore().append(
+            session,
+            EventEnvelope(
+                event_type="mediation.cost_signal_observed",
+                aggregate_type="conversation",
+                aggregate_id=conv_id,
+                aggregate_seq=0,
+                actor_principal_id=DEFAULT_LOCAL_HUMAN_PRINCIPAL_ID,
+                correlation_id=conv_id,
+                idempotency_key=f"cost_signal:{conv_id}:{day}",
+                payload=dict(signal),
+            ),
+            conv_id=conv_id,
+        )
+        await session.commit()
+
+
+@_isolated
 async def observe_ask_answered(
     *, conv_id: str, ask_id: str, answer: str, principal_id: str | None = None
 ) -> None:

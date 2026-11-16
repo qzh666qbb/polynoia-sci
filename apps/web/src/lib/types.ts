@@ -693,6 +693,21 @@ export type MediationPicture = {
 	utterances: MediatorUtterance[];
 };
 
+/** GET /api/conversations/{id}/cost-signal — read-only cost-deviation hint
+ * (CogitoAgent P0-3). A hint, not a verdict: it never blocks execution. */
+export type CostSignal = {
+	conv_id: string;
+	day: string;
+	kind: string;
+	severity: string;
+	current_cost_usd: number;
+	baseline_median_usd: number;
+	ratio: number;
+	threshold: number;
+	sample_size: number;
+	note: string;
+};
+
 /** POST /api/interaction-checkpoints/{id}/responses. applied is always false
  * here — responding queues an Intervention, it never applies guidance (§16.3). */
 export type RespondCheckpointResult = {

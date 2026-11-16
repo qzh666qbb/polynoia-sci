@@ -23,6 +23,7 @@ import { api } from "../../lib/api";
 import { type Lang, t } from "../../lib/i18n";
 import type {
 	CheckpointCard,
+	CostSignal,
 	InterventionSummary,
 	MediationPicture,
 	MediatorMode,
@@ -468,9 +469,32 @@ export function CheckpointCardView({
 	);
 }
 
+export function CostSignalChip({ signal, lang }: { signal: CostSignal; lang: Lang }) {
+	return (
+		<div
+			data-testid="mediation-cost-signal"
+			className="mx-2 my-1.5 flex items-start gap-1.5 rounded border border-[color-mix(in_oklab,var(--color-amber)_40%,transparent)] bg-[color-mix(in_oklab,var(--color-amber)_8%,transparent)] px-2 py-1.5"
+			title={signal.note}
+		>
+			<ShieldAlert size={12} className="mt-0.5 flex-shrink-0 text-[var(--color-amber)]" />
+			<div className="min-w-0">
+				<div className="text-[10.5px] font-medium text-[var(--color-amber)]">
+					{t("costSignalTitle", lang)} · {signal.ratio}×
+				</div>
+				<div className="mt-0.5 text-[10px] leading-relaxed text-[var(--color-fg-3)]">
+					{t("costSignalHint", lang)} (${signal.current_cost_usd.toFixed(4)} vs{" "}
+					{t("costSignalMedian", lang)} ${signal.baseline_median_usd.toFixed(4)},{" "}
+					{signal.sample_size} {t("costSignalDays", lang)})
+				</div>
+			</div>
+		</div>
+	);
+}
+
 export function MediationPanel({ convId }: { convId: string }) {
 	const lang = useStore((s) => s.lang);
 	const [picture, setPicture] = useState<MediationPicture | null>(null);
+	const [costSignal, setCostSignal] = useState<CostSignal | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
 	const [question, setQuestion] = useState("");
@@ -487,6 +511,12 @@ export function MediationPanel({ convId }: { convId: string }) {
 			setErr(String(e));
 		} finally {
 			setLoading(false);
+		}
+		// Best-effort read-only cost hint; a failure here must not blank the panel.
+		try {
+			setCostSignal((await api.getCostSignal(convId)).signal);
+		} catch {
+			setCostSignal(null);
 		}
 	}, [convId]);
 
@@ -609,6 +639,8 @@ export function MediationPanel({ convId }: { convId: string }) {
 					{err}
 				</div>
 			)}
+
+			{costSignal && <CostSignalChip signal={costSignal} lang={lang} />}
 
 			{!picture ? (
 				<div className="grid h-40 place-items-center text-[var(--color-fg-3)]">

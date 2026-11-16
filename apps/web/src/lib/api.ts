@@ -5,6 +5,7 @@ import type {
 	AskMediatorResult,
 	CheckpointCard,
 	ConflictFile,
+	CostSignal,
 	EmbeddingConfigView,
 	IndexStatus,
 	InterventionSummary,
@@ -1427,6 +1428,11 @@ export const api = {
 	 * assist session, and aggregates checkpoints/interventions/released answers. */
 	getMediation: (convId: string) =>
 		getJSON<MediationPicture>(`/api/conversations/${convId}/mediation`),
+
+	/** Read-only cost-deviation hint (CogitoAgent P0-3). signal is null when there
+	 * is no deviation or insufficient history. A hint, never a gate. */
+	getCostSignal: (convId: string) =>
+		getJSON<{ signal: CostSignal | null }>(`/api/conversations/${convId}/cost-signal`),
 
 	/** Ask the mediator a progress question. Released only via the Output
 	 * ReleaseGate; content is null for shadow/denied. Idempotent by evidence+hash. */
