@@ -24,6 +24,7 @@ import {
 	X,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { ScienceOutputStrip } from "../ScienceOutputStrip";
 import { api } from "../../lib/api";
 import { type Lang, type TKey, t } from "../../lib/i18n";
 import type {
@@ -189,6 +190,7 @@ export function LineageView() {
 	const lang = useStore((s) => s.lang);
 	const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
 	const workspaces = useStore((s) => s.workspaces);
+	const publishScienceOutputs = useStore((s) => s.publishScienceOutputs);
 
 	const [graph, setGraph] = useState<LineageGraph | null>(null);
 	const [runs, setRuns] = useState<LineageRun[]>([]);
@@ -213,18 +215,22 @@ export function LineageView() {
 		setLoading(true);
 		setErr(null);
 		try {
-			const [g, r] = await Promise.all([
+			const [g, r, so] = await Promise.all([
 				api.getLineage({ workspaceId: wsId }),
 				api.listLineageRuns({ workspaceId: wsId }),
+				api.scienceOutput({ workspaceId: wsId, lang }),
 			]);
 			setGraph(g);
 			setRuns(r.runs);
+			// Feed the presentation bus (idempotent by hash): the run-detail strip
+			// subscribes per source. A re-fetch / reconnect never re-animates.
+			publishScienceOutputs(so.outputs);
 		} catch (e) {
 			setErr(String(e instanceof Error ? e.message : e));
 		} finally {
 			setLoading(false);
 		}
-	}, [wsId]);
+	}, [wsId, lang, publishScienceOutputs]);
 
 	useEffect(() => {
 		void reload();
@@ -724,6 +730,11 @@ function DetailPanel({
 								</div>
 							</div>
 						)}
+
+						{/* P0-3 unified science-output strip: the normalized, provenance-
+						    labelled numeric conclusions for this run (count-up + deep-link
+						    handoff), fed by the presentation bus. */}
+						<ScienceOutputStrip sourceKind="run" sourceId={run.run_id} />
 
 						{Object.keys(run.params).length > 0 && (
 							<div>

@@ -722,6 +722,35 @@ export type ReproReproduceReport = {
 	label: string;
 };
 
+// ── Unified science-output presentation bus (ErgalicsStudio P0-3) ──────────
+// Mirrors polynoia/research/science_output.py. A per-source strip of normalized
+// numeric conclusions that REUSES existing metric ids (never a new contract).
+// severity/hint carry the provenance caliber: a lexical-proxy is "warning", an
+// unmeasurable value is "info" (absence of evidence ≠ failure). The hash is the
+// canonical-JSON idempotency key — order/locale-independent, so an SSE reconnect
+// or language switch never re-triggers the count-up animation.
+export type ScienceSeverity = "ok" | "warning" | "error" | "info";
+export type ScienceSourceKind = "run" | "writing" | "evidence";
+
+export type ScienceMetric = {
+	key: string;
+	label: string;
+	value: number | string | null;
+	unit: string;
+	severity: ScienceSeverity;
+	hint: string;
+	method: string;
+};
+
+export type ScienceOutput = {
+	source_kind: ScienceSourceKind;
+	source_id: string;
+	label: string;
+	lang: string;
+	metrics: ScienceMetric[];
+	hash: string;
+};
+
 // ── U8 mediation panel (§20.4, §21.2/21.4/21.5) ──────────────────────
 // Mirrors the server projections in polynoia/mediation/{inspector,guidance,
 // intervention,checkpoint}.py. 已回答 (answered) ≠ 已应用 (applied): answering a

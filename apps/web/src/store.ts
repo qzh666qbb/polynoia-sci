@@ -14,6 +14,7 @@ import {
 	mergeTerminalPayload,
 	mergeToolCallPayload,
 } from "./lib/chunkReducers";
+import { sameOutput, sourceKey } from "./lib/scienceOutput";
 import type {
 	Agent,
 	AskFormPayload,
@@ -289,6 +290,18 @@ type Store = {
 	/** Deep-link target from chat literature-hits cards: open the library
 	 * focused on this paper + PDF page. Consumed and cleared by LiteratureView. */
 	literatureFocus: { id: string; page?: number } | null;
+
+	/** Unified science-output presentation bus (ErgalicsStudio P0-3), keyed by
+	 * `${source_kind}:${source_id}` (per-run / per-writing-group isolation). Fed
+	 * by the read API + any pushed `data-science-output` card. Publish is
+	 * idempotent (JSON-compare by the canonical hash) so an SSE reconnect or
+	 * re-fetch never re-triggers the count-up animation. */
+	scienceOutputs: Map<string, import("./lib/types").ScienceOutput>;
+	/** Idempotent publish; returns true only when the output actually changed. */
+	publishScienceOutput: (output: import("./lib/types").ScienceOutput) => boolean;
+	/** Batch publish with per-output isolation: one malformed output never
+	 *  aborts the rest of the batch (subscriber/publisher exception isolation). */
+	publishScienceOutputs: (outputs: import("./lib/types").ScienceOutput[]) => void;
 
 	// i18n
 	lang: import("./lib/i18n").Lang;
@@ -686,6 +699,7 @@ export const useStore = create<Store>((set, get) => ({
 	activeConvId: null,
 	view: "chat",
 	literatureFocus: null,
+	scienceOutputs: new Map(),
 	lang:
 		typeof window !== "undefined" &&
 		window.localStorage.getItem("polynoia.lang") === "en"
@@ -1135,6 +1149,36 @@ export const useStore = create<Store>((set, get) => ({
 	openLiteratureAt: (id, page) =>
 		set({ view: "literature", literatureFocus: { id, page } }),
 	clearLiteratureFocus: () => set({ literatureFocus: null }),
+	publishScienceOutput: (output) => {
+		if (!output || typeof output.source_id !== "string") return false;
+		const key = sourceKey(output.source_kind, output.source_id);
+		const existing = get().scienceOutputs.get(key);
+		// Idempotent: an unchanged hash means no set → no re-render → no
+		// duplicate count-up on SSE reconnect / re-fetch / language switch.
+		if (sameOutput(existing, output)) return false;
+		const next = new Map(get().scienceOutputs);
+		next.set(key, output);
+		set({ scienceOutputs: next });
+		return true;
+	},
+	publishScienceOutputs: (outputs) => {
+		if (!Array.isArray(outputs)) return;
+		const next = new Map(get().scienceOutputs);
+		let changed = false;
+		for (const output of outputs) {
+			// Per-output isolation: a malformed entry never aborts the batch.
+			try {
+				if (!output || typeof output.source_id !== "string") continue;
+				const key = sourceKey(output.source_kind, output.source_id);
+				if (sameOutput(next.get(key), output)) continue;
+				next.set(key, output);
+				changed = true;
+			} catch {
+				/* skip the bad entry, keep publishing the rest */
+			}
+		}
+		if (changed) set({ scienceOutputs: next });
+	},
 	mergeMode: "auto",
 	mergeModeConvId: null,
 	setMergeMode: (m, convId) => set({ mergeMode: m, mergeModeConvId: convId }),
@@ -1796,6 +1840,16 @@ export const useStore = create<Store>((set, get) => ({
 						: {}),
 				});
 				set({ convs });
+				return;
+			}
+			// Science-output is a presentation signal, not a renderable chat
+			// message: publish it to the per-source bus (idempotent by hash) and
+			// return without touching the conversation timeline.
+			if (action.cardKind === "science-output") {
+				const out = action.payload as unknown as import("./lib/types").ScienceOutput;
+				if (out && typeof out.source_id === "string" && Array.isArray(out.metrics)) {
+					get().publishScienceOutput(out);
+				}
 				return;
 			}
 			const cardSender = action.senderId || fallbackSender;

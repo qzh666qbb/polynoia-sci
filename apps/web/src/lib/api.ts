@@ -23,6 +23,7 @@ import type {
 	ReproReproduceReport,
 	ResolveCheckpointResult,
 	RespondCheckpointResult,
+	ScienceOutput,
 	Server,
 	Workspace,
 } from "./types";
@@ -1562,6 +1563,27 @@ export const api = {
 		conv_id?: string | null;
 		fresh_run_id: string;
 	}) => postJSON<ReproReproduceReport>("/api/repro/reproduce", body),
+
+	// ── Unified science-output bus (ErgalicsStudio P0-3) ──
+	// Per-source numeric-conclusion strips aggregated from recorded runs +
+	// writing-eval groups. Read-primary + refresh-safe; the store publishes
+	// idempotently (by hash) so a re-fetch never re-triggers the count-up.
+	scienceOutput: (params?: {
+		workspaceId?: string | null;
+		convId?: string | null;
+		runId?: string | null;
+		lang?: "zh" | "en";
+	}) => {
+		const qs = new URLSearchParams();
+		if (params?.workspaceId) qs.set("workspace_id", params.workspaceId);
+		if (params?.convId) qs.set("conv_id", params.convId);
+		if (params?.runId) qs.set("run_id", params.runId);
+		if (params?.lang) qs.set("lang", params.lang);
+		const suffix = qs.toString() ? `?${qs.toString()}` : "";
+		return getJSON<{ outputs: ScienceOutput[]; label: string }>(
+			`/api/science-output${suffix}`,
+		);
+	},
 
 	// ── U8 mediation panel (§20.4, §21.2/21.4/21.5) ──────────────────
 	/** One conv's mediation picture: server resolves the latest Run, ensures an
