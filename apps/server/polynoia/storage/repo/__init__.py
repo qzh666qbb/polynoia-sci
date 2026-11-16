@@ -152,6 +152,12 @@ from polynoia.storage.repo.providers import (
     list_providers,
     upsert_provider,
 )
+from polynoia.storage.repo.repro import (
+    delete_lock,
+    get_lock,
+    list_locks,
+    save_lock,
+)
 from polynoia.storage.repo.research_settings import (
     get_research_setting,
     set_research_setting,
@@ -208,6 +214,7 @@ __all__ = [
     "delete_conv_memory_from",
     "delete_conversation",
     "delete_literature",
+    "delete_lock",
     "delete_messages_from",
     "delete_template",
     "delete_templates_for_workspace",
@@ -220,6 +227,7 @@ __all__ = [
     "get_conversation",
     "get_harness_session",
     "get_literature",
+    "get_lock",
     "get_pending_access",
     "get_pending_edit",
     "get_polynoia_turn",
@@ -246,6 +254,7 @@ __all__ = [
     "list_conversation_events",
     "list_conversations",
     "list_literature",
+    "list_locks",
     "list_messages",
     "list_onboarded_adapter_rows",
     "list_onboarded_adapters",
@@ -275,6 +284,7 @@ __all__ = [
     "replace_chunks",
     "reset_unread",
     "revoke_conv_memory",
+    "save_lock",
     "set_adapter_proxy",
     "set_archived",
     "set_chunk_embeddings",
