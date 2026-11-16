@@ -32,7 +32,16 @@ description: 实验数据处理流水线：数据体检、统计口径契约、�
 
 口径与红线：expectations 的阈值/severity 在阶段 2 契约里冻结后再跑；**离群候选 ≠ 自动剔除**——剔除必须按事先声明的规则执行并写进报告（见红线），工具只判定不删改数据。CSV 数值列按 pandas 风格保守推断类型；**带前导零的标识符列声明 `kind=string`** 保留原文（字符串列跳过数值强转）。Excel 先用宿主 pandas 导出 `df.to_json(orient="records")` 成 typed JSON 再喂本端点。
 
-**产物**：体检报告（markdown）+ `check_data_quality` 结构化输出（quality/profile/split）。**验收**：用户能据此判断数据是否可用、口径是否需要调整。
+**机器可判定 schema 推断（infer_schema，只读）**：体检之外，调 `infer_schema` 在分析前把数据结构变成可确认的候选 schema。传 `data_path`（workspace 内 `.csv`/`.json` 行记录文件）或 `rows`（内联行对象）。返回四块：
+
+- **schema**：每列 7 型推断（integer/number/boolean/date/datetime/categorical/string）+ 正则指纹（email/uuid/url/iso 日期等）+ 缺失/去重基数 + **主键候选**、**函数依赖 A→B 候选**（≤40 列才搜）、**数值 Pearson≥0.7 相关候选**。
+- **json_schema**：draft-07 投影（nullable→type 数组、categorical→enum、数值→min/max），可直接喂下游校验。
+- **contract**：由 schema 生成的**建议数据契约**（P0-5 expectations 同构，复用同一校验引擎）——**severity 一律 warning**，是「待人确认的建议」不是定论；拿它当 `check_data_quality` 的 expectations 起点，阶段 2 由人冻结阈值/severity 后才升级为 error 门禁。
+- **drift**（可选）：传 `baseline_schema_path`（上一版 schema 报告 JSON，含 `columns` 列表，**不是** JSON Schema）比对 7 类漂移（列增删/型变/可空性变/类别扩缩/值域漂移），分级 info/warning/error。**换数据版本重跑时用它**：型变=error 要人复核，列增/类别缩=info 提示。
+
+口径与红线：**型/主键/依赖/相关都是启发式候选，不是 ground truth**——`type_heuristic`/`pk_candidate_heuristic`/`fd_heuristic`/`correlation_heuristic` 标志位明示，须人确认后才写进契约。CSV 单元格按**原文**读入（`numeric=False`），带前导零的标识符（如 `007`）保持 string 不被静默转 int。**漂移只告警，永不自动改数据、永不阻断分析**；建议契约 warning 级只建议，门禁升级是阶段 2 的人工决定。把 schema 报告存 `analysis/schema.json`（换版本存 `analysis/schema-<版本>.json`，并传上一版做 `baseline_schema_path`），实验数据面板只读渲染候选 schema 与漂移。
+
+**产物**：体检报告（markdown）+ `check_data_quality` 结构化输出（quality/profile/split）+ `infer_schema` 输出（schema/json_schema/contract，换版本时附 drift）。**验收**：用户能据此判断数据是否可用、口径是否需要调整。
 
 ### 阶段 2 · 确认口径
 与用户确认：分析目标（比较/相关/预测）、分组与对照、显著性水平（默认 α=0.05）、异常值处理规则、缺失值策略。确认后 `remember`（kind=contract）。

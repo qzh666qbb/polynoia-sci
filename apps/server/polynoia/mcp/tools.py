@@ -2262,6 +2262,120 @@ class _CheckDataQualityTool(_ToolBase):
         }
 
 
+class _InferSchemaTool(_ToolBase):
+    name = "infer_schema"
+    is_concurrent_safe = True  # read-only schema inference + drift comparison
+    description = (
+        "Infer a tabular data file's schema BEFORE analysis: 7 column types + "
+        "regex fingerprints, primary-key candidates, functional-dependency A->B "
+        "candidates (<=40 columns) and numeric Pearson>=0.7 correlation candidates, "
+        "a JSON Schema draft-07 projection, and a suggested data contract (P0-5 "
+        "expectations). data_path points at a .csv or .json (list of row objects) "
+        "file in the workspace; or pass rows inline. Optionally pass "
+        "baseline_schema_path (a prior schema report JSON) to diff 7 drift kinds "
+        "graded info/warning/error. Types/keys/dependencies/correlations are "
+        "HEURISTIC CANDIDATES for a human to confirm, not ground truth. CSV cells "
+        "are kept as raw text so leading-zero identifiers are not silently lost. "
+        "This never edits, deletes, or gates data."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "data_path": {
+                "type": "string",
+                "description": "Workspace path to a .csv or .json (list of row objects) data file.",
+            },
+            "rows": {
+                "type": "array",
+                "description": "Inline list of row objects. Alternative to data_path.",
+                "items": {"type": "object"},
+            },
+            "baseline_schema_path": {
+                "type": "string",
+                "description": "Workspace path to a prior schema report JSON (with a columns list) to diff against.",
+            },
+        },
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research import schema as sc
+
+        data_path = args.get("data_path")
+        inline_rows = args.get("rows")
+        if (data_path is None) == (inline_rows is None):
+            return {"kind": "error", "error": "provide exactly one of data_path / rows"}
+
+        def _load_text(raw_path: str) -> tuple[str, str | None]:
+            path = ctx._resolve_read(raw_path)
+            if not path.is_file():
+                return "", f"file not found: {raw_path}"
+            if path.stat().st_size > 5_000_000:
+                return "", f"file too large (>5MB): {raw_path}"
+            try:
+                return path.read_text(encoding="utf-8"), None
+            except (OSError, UnicodeDecodeError) as exc:
+                return "", f"cannot read {raw_path}: {exc}"
+
+        rows: Any
+        if data_path is not None:
+            if not isinstance(data_path, str) or not data_path.strip():
+                return {"kind": "error", "error": "data_path must be a non-empty string"}
+            text, err = _load_text(data_path)
+            if err:
+                return {"kind": "error", "error": err}
+            lower = data_path.lower()
+            if lower.endswith(".csv"):
+                # numeric=False keeps raw text: schema inference does its own
+                # honest typing (and preserves leading-zero identifiers).
+                rows = [
+                    {k: _coerce_csv_cell(v, numeric=False) for k, v in rec.items()}
+                    for rec in csv.DictReader(text.splitlines())
+                ]
+            elif lower.endswith(".json"):
+                try:
+                    rows = _json.loads(text)
+                except ValueError as exc:
+                    return {"kind": "error", "error": f"invalid JSON in {data_path}: {exc}"}
+            else:
+                return {"kind": "error", "error": "data_path must end in .csv or .json"}
+        else:
+            rows = inline_rows
+        if not isinstance(rows, list):
+            return {"kind": "error", "error": "data must be a list of row objects"}
+        for i, r in enumerate(rows):
+            if not isinstance(r, dict):
+                return {"kind": "error", "error": f"row[{i}] must be an object"}
+
+        report = sc.infer_schema(rows)
+        result: dict[str, Any] = {
+            "kind": "schema",
+            "row_count": report.row_count,
+            "schema": report.to_dict(),
+            "json_schema": sc.to_json_schema(report),
+            "contract": sc.contract_to_dict(sc.suggest_contract(report)),
+        }
+
+        baseline_path = args.get("baseline_schema_path")
+        if baseline_path is not None:
+            if not isinstance(baseline_path, str) or not baseline_path.strip():
+                return {"kind": "error", "error": "baseline_schema_path must be a non-empty string"}
+            text, err = _load_text(baseline_path)
+            if err:
+                return {"kind": "error", "error": err}
+            try:
+                baseline_obj = _json.loads(text)
+            except ValueError as exc:
+                return {"kind": "error", "error": f"invalid JSON in {baseline_path}: {exc}"}
+            if not isinstance(baseline_obj, dict) or "columns" not in baseline_obj:
+                return {
+                    "kind": "error",
+                    "error": "baseline must be a schema report (with a columns list), not a JSON Schema",
+                }
+            baseline = sc.SchemaReport.from_dict(baseline_obj)
+            result["drift"] = sc.diff_schemas(baseline, report).to_dict()
+        return result
+
+
 class _RecordRunTool(_ToolBase):
     name = "record_run"
     # Mutating ledger write — a concurrency barrier (like report/remember), NOT
@@ -3650,6 +3764,7 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _RecallTool,
         _CheckMetricsTool,
         _CheckDataQualityTool,
+        _InferSchemaTool,
         _RecordRunTool,
         _SearchBenchmarksTool,
         _SearchLiteratureTool,
@@ -3685,9 +3800,10 @@ _RETRIEVE = {"read", "grep", "glob"}  # look at the sandbox — everyone
 _RECALL = {"recall"}  # READ shared memory — everyone
 _LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ paper library + verify refs + external search — everyone
 # READ-ONLY experiment validation — everyone who can run an experiment must be
-# able to check its submission against the frozen baseline contract (check_metrics)
-# and its raw data against declarative quality expectations (check_data_quality).
-_METRICS = {"check_metrics", "check_data_quality"}
+# able to check its submission against the frozen baseline contract (check_metrics),
+# its raw data against declarative quality expectations (check_data_quality), and
+# infer its schema + drift vs a baseline (infer_schema).
+_METRICS = {"check_metrics", "check_data_quality", "infer_schema"}
 # WRITE the structured experiment ledger (record_run) — everyone who can run an
 # experiment must be able to record it (the lineage source of truth). A mutating
 # barrier, but a benign platform-internal write (like remember/report), so it rides
