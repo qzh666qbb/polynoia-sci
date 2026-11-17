@@ -41,6 +41,16 @@ from polynoia.runtime.events import (
     new_id,
     payload_hash,
 )
+from polynoia.runtime.state_machine import (
+    ATTEMPT_TERMINAL,
+    RUN_CANCEL_INTENT,
+    RUN_TERMINAL,
+    TRANSITION_RING,
+    TransitionOutcome,
+    TransitionRecord,
+    classify_transition,
+    table_for,
+)
 from polynoia.storage import db as db_module
 from polynoia.storage.models import (
     RuntimeAttemptRow,
@@ -53,11 +63,9 @@ from polynoia.storage.models import (
 
 logger = logging.getLogger(__name__)
 
-# Terminal states (§11.4 Run, §11.5 Branch). A terminal Run never returns to
-# running; continuation creates a child Run instead.
-RUN_TERMINAL = frozenset({"completed", "failed", "cancelled", "superseded"})
-BRANCH_TERMINAL = frozenset({"failed", "cancelled", "merged", "detached"})
-ATTEMPT_TERMINAL = frozenset({"completed", "failed", "cancelled"})
+# Terminal states (§11.4 Run, §11.5 Branch) live in ``runtime.state_machine`` (the
+# single declarative source); re-exported here for existing importers. A terminal
+# Run never returns to running; continuation creates a child Run instead.
 
 # Legacy turn status → Attempt status. The legacy stream uses "aborted"; the
 # runtime vocabulary calls it "cancelled".
@@ -83,6 +91,87 @@ def _now() -> datetime:
 
 def _iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+async def apply_status_transition(
+    session: AsyncSession,
+    row: Any,
+    *,
+    aggregate_type: str,
+    target: str,
+    actor_principal_id: str,
+    conv_id: str,
+    correlation_id: str | None = None,
+    reason: str | None = None,
+    expected_version: int | None = None,
+) -> TransitionOutcome:
+    """The single guarded authoritative status write (LingFrame P0-3).
+
+    Classifies ``current -> target`` against the declarative table, records the
+    bounded ring, then: OK applies the status + emits a ``state_transition`` fact;
+    IDEMPOTENT is a silent no-op; ILLEGAL / CONFLICT are *physically suppressed*
+    (the status is left untouched) and recorded as audit facts. This is what stops
+    a recovery success or a late fact-improvement from overwriting a cancel intent.
+
+    Runs inside the caller's session/transaction. The ``version`` column stays
+    caller-managed (the envelope head CAS owns it); ``expected_version`` enables
+    optimistic concurrency for intent writes. The bypass recorder's "never gate
+    business" law is untouched — this only guards the coordinator's write side.
+    """
+    current = row.status
+    version = getattr(row, "version", 0)
+    outcome = classify_transition(
+        table_for(aggregate_type),
+        current,
+        target,
+        expected_version=expected_version,
+        actual_version=version,
+    )
+    TRANSITION_RING.record(
+        TransitionRecord(
+            aggregate_type=aggregate_type,
+            aggregate_id=row.id,
+            from_status=current,
+            to_status=target,
+            outcome=outcome.value,
+            reason=reason,
+            version=version,
+        )
+    )
+    if outcome is TransitionOutcome.IDEMPOTENT:
+        return outcome
+    if outcome is TransitionOutcome.OK:
+        row.status = target
+    else:
+        logger.warning(
+            "suppressed %s transition %s->%s on %s %s (reason=%s)",
+            outcome.value, current, target, aggregate_type, row.id, reason or "-",
+        )
+    await EventStore().append(
+        session,
+        EventEnvelope(
+            event_type="runtime.state_transition",
+            aggregate_type=aggregate_type,
+            aggregate_id=row.id,
+            aggregate_seq=0,
+            actor_principal_id=actor_principal_id,
+            correlation_id=correlation_id,
+            idempotency_key=(
+                f"state_transition:{aggregate_type}:{row.id}:{version}:{target}:{outcome.value}"
+            ),
+            payload={
+                "aggregate_type": aggregate_type,
+                "aggregate_id": row.id,
+                "from_status": current,
+                "to_status": target,
+                "outcome": outcome.value,
+                "reason": reason or "",
+                "version": version,
+            },
+        ),
+        conv_id=conv_id,
+    )
+    return outcome
 
 
 class EventStore:
@@ -514,7 +603,11 @@ class RuntimeCoordinator:
             session.add(attempt)
             await session.flush()
             # A (re)activated lane is active again while an attempt runs.
-            branch.status = "active"
+            await apply_status_transition(
+                session, branch, aggregate_type="runtime_branch", target="active",
+                actor_principal_id=agent_principal_id(agent_id), conv_id=conv_id,
+                correlation_id=run.root_run_id, reason="attempt_started",
+            )
             envelope = await self._commit_envelope(
                 session,
                 run=run,
@@ -528,11 +621,17 @@ class RuntimeCoordinator:
             )
             attempt.head_envelope_id = envelope.id
             if run.status not in RUN_TERMINAL:
-                run.status = "running"
-                if run.started_at is None:
-                    run.started_at = _now()
-                run.active_branch_id = branch_id
-                run.version += 1
+                outcome = await apply_status_transition(
+                    session, run, aggregate_type="runtime_run", target="running",
+                    actor_principal_id=agent_principal_id(agent_id), conv_id=conv_id,
+                    correlation_id=run.root_run_id, reason="attempt_started",
+                )
+                if outcome in (TransitionOutcome.OK, TransitionOutcome.IDEMPOTENT):
+                    if run.started_at is None:
+                        run.started_at = _now()
+                    run.active_branch_id = branch_id
+                if outcome is TransitionOutcome.OK:
+                    run.version += 1
             await self.events.append(
                 session,
                 EventEnvelope(
@@ -588,7 +687,11 @@ class RuntimeCoordinator:
             branch = await session.get(RuntimeBranchRow, attempt.branch_id)
             if run is None or branch is None:
                 return
-            attempt.status = mapped
+            await apply_status_transition(
+                session, attempt, aggregate_type="runtime_attempt", target=mapped,
+                actor_principal_id=agent_principal_id(attempt.agent_id), conv_id=run.conv_id,
+                correlation_id=run.root_run_id, reason="attempt_finished",
+            )
             attempt.end_commit_sha = end_commit_sha
             attempt.ended_at = _now()
             envelope = await self._commit_envelope(
@@ -604,7 +707,11 @@ class RuntimeCoordinator:
                 fencing_token=fencing_token,
             )
             attempt.head_envelope_id = envelope.id
-            branch.status = mapped
+            await apply_status_transition(
+                session, branch, aggregate_type="runtime_branch", target=mapped,
+                actor_principal_id=agent_principal_id(attempt.agent_id), conv_id=run.conv_id,
+                correlation_id=run.root_run_id, reason="attempt_finished",
+            )
             branch.finished_at = _now()
             await self.events.append(
                 session,
@@ -644,12 +751,95 @@ class RuntimeCoordinator:
                         RuntimeAttemptRow.status == "failed",
                     )
                 )
-                run.status = "failed" if any_failed else "completed"
-                run.outcome = run.status
-                run.finished_at = _now()
-                run.version += 1
+                outcome = await apply_status_transition(
+                    session, run, aggregate_type="runtime_run",
+                    target="failed" if any_failed else "completed",
+                    actor_principal_id=agent_principal_id(attempt.agent_id),
+                    conv_id=run.conv_id, correlation_id=run.root_run_id,
+                    reason="attempt_finished",
+                )
+                if outcome is TransitionOutcome.OK:
+                    run.outcome = run.status
+                    run.finished_at = _now()
+                    run.version += 1
 
         await self._op(fn)
+
+    # ── cancel intent (§11.4; LingFrame P0-3 enterRuntimeStopping analog) ──
+    async def request_cancel(
+        self,
+        run_id: str,
+        *,
+        reason: str = "user_cancel",
+        actor_principal_id: str = DEFAULT_LOCAL_HUMAN_PRINCIPAL_ID,
+        expected_version: int | None = None,
+    ) -> TransitionOutcome:
+        """Declare the cancel INTENT (non-terminal ``cancelling``).
+
+        Intent-first, mirroring LingFrame's enterRuntimeStopping: once a Run is
+        ``cancelling`` the transition table locks it to ``cancelled`` only, so a
+        concurrent recovery success or late attempt signal can no longer resurrect
+        it. ``expected_version`` gives optimistic concurrency — a stale caller gets
+        CONFLICT and the intent is not forced (the conflict is handed back, never
+        auto-retried). Idempotent: re-requesting an already-cancelling Run is a no-op.
+        """
+
+        async def fn(session: AsyncSession) -> TransitionOutcome:
+            run = await session.get(RuntimeRunRow, run_id)
+            if run is None:
+                return TransitionOutcome.ILLEGAL
+            outcome = await apply_status_transition(
+                session, run, aggregate_type="runtime_run", target=RUN_CANCEL_INTENT,
+                actor_principal_id=actor_principal_id, conv_id=run.conv_id,
+                correlation_id=run.root_run_id, reason=reason,
+                expected_version=expected_version,
+            )
+            if outcome is TransitionOutcome.OK:
+                run.version += 1
+            return outcome
+
+        return await self._op(fn)
+
+    async def confirm_cancel(
+        self,
+        run_id: str,
+        *,
+        reason: str = "drained",
+        actor_principal_id: str = DEFAULT_LOCAL_HUMAN_PRINCIPAL_ID,
+    ) -> TransitionOutcome:
+        """Finalize a cancel intent to the terminal ``cancelled`` (drain complete).
+
+        Only legal from ``cancelling`` (the intent lock); from any other state the
+        table suppresses it. The actual in-flight drain is owned by the caller
+        (P0-1 / P1-1); this records the terminal fact once draining is done.
+        """
+
+        async def fn(session: AsyncSession) -> TransitionOutcome:
+            run = await session.get(RuntimeRunRow, run_id)
+            if run is None:
+                return TransitionOutcome.ILLEGAL
+            outcome = await apply_status_transition(
+                session, run, aggregate_type="runtime_run", target="cancelled",
+                actor_principal_id=actor_principal_id, conv_id=run.conv_id,
+                correlation_id=run.root_run_id, reason=reason,
+            )
+            if outcome is TransitionOutcome.OK:
+                run.outcome = "cancelled"
+                run.finished_at = _now()
+                run.version += 1
+            return outcome
+
+        return await self._op(fn)
+
+    def transition_history(
+        self, aggregate_id: str | None = None, *, limit: int | None = None
+    ) -> list[TransitionRecord]:
+        """Bounded in-process ring of recent transitions (newest first).
+
+        The fast "how did this status get here" view; the durable audit trail is
+        the ``runtime.state_transition`` event via :meth:`list_events`.
+        """
+        return TRANSITION_RING.history(aggregate_id, limit=limit)
 
     # ── read-only queries (recorder resolution + Run Inspector) ───────
     async def get_run(self, run_id: str) -> RuntimeRunRow | None:

@@ -40,6 +40,7 @@ from polynoia.runtime.checkpoints import CHECKPOINTS
 from polynoia.runtime.effects import EFFECTS
 from polynoia.runtime.events import EventEnvelope, payload_hash
 from polynoia.runtime.leases import LEASES
+from polynoia.runtime.state_machine import TransitionOutcome, suppresses_recovery
 from polynoia.runtime.wait_states import WAITS
 from polynoia.settings import settings
 from polynoia.storage import db as db_module
@@ -226,10 +227,18 @@ class RecoveryScanner:
 
     async def _mark_recovering(self, run: RuntimeRunRow, *, reason: str) -> None:
         async def fn(session: AsyncSession) -> None:
+            from polynoia.runtime.coordinator import apply_status_transition
+
             row = await session.get(RuntimeRunRow, run.id)
             if row is None or row.status == "recovering":
                 return  # idempotent: already recovering
-            row.status = "recovering"
+            trans = await apply_status_transition(
+                session, row, aggregate_type="runtime_run", target="recovering",
+                actor_principal_id=agent_principal_id(self._worker_id), conv_id=row.conv_id,
+                correlation_id=row.root_run_id, reason=reason,
+            )
+            if trans is not TransitionOutcome.OK:
+                return  # suppressed: cancel intent / terminal / version conflict
             row.version += 1
             await self._emit(
                 session,
@@ -259,13 +268,23 @@ class RecoveryScanner:
         resume_status: str = "running",
     ) -> None:
         async def fn(session: AsyncSession) -> None:
+            from polynoia.runtime.coordinator import apply_status_transition
+
             row = await session.get(RuntimeRunRow, run.id)
             if row is None:
                 return
+            # recovering -> running | waiting (§13.2): a Run still blocked on a
+            # durable WaitState resumes into waiting, never falsely running. The
+            # transition table suppresses the write if a cancel intent took over.
+            target = resume_status if outcome == "recovered" else "failed"
+            trans = await apply_status_transition(
+                session, row, aggregate_type="runtime_run", target=target,
+                actor_principal_id=agent_principal_id(self._worker_id), conv_id=row.conv_id,
+                correlation_id=row.root_run_id, reason=outcome,
+            )
+            if trans is not TransitionOutcome.OK:
+                return  # cancel intent owns the terminal; do not overwrite it
             if outcome == "recovered":
-                # recovering -> running | waiting (§13.2): a Run still blocked on a
-                # durable WaitState resumes into waiting, never falsely running.
-                row.status = resume_status
                 event_type = "runtime.run_recovered"
                 payload = {
                     "run_id": row.id,
@@ -273,7 +292,6 @@ class RecoveryScanner:
                     "new_epoch": new_epoch or 0,
                 }
             else:
-                row.status = "failed"
                 row.outcome = "failed"
                 row.finished_at = _now()
                 event_type = "runtime.run_unrecoverable"
@@ -326,6 +344,10 @@ class RecoveryScanner:
             return RecoveryDecision(run_id, "skipped", reason="unknown_run")
         if run.status in RUN_TERMINAL:
             return RecoveryDecision(run_id, "skipped", reason="run_terminal")
+        # LingFrame P0-3: a cancel in progress is intent-locked — recovery must not
+        # overwrite it with a "recovered/running" success (意图态压制事实好转).
+        if suppresses_recovery(run.status):
+            return RecoveryDecision(run_id, "skipped", reason="run_cancel_intent")
 
         await self._mark_recovering(run, reason="lease_expired")
 

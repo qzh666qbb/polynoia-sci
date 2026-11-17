@@ -489,6 +489,28 @@ def _seed_registry() -> None:
             ordering_key="branch_id",
             allowed_consumers=("ProjectionService", "RuntimeCoordinator"),
         ),
+        # LingFrame P0-3: declarative state-machine transition fact. The durable
+        # audit trail of "how a Run/Branch/Attempt status was reached" — including
+        # ILLEGAL/CONFLICT writes the table physically suppressed (e.g. a recovery
+        # success that must not overwrite a cancel intent). Observe-only; never gates.
+        EventSpec(
+            event_type="runtime.state_transition",
+            owner=Owner.RUNTIME,
+            schema_version=1,
+            payload_schema={
+                "aggregate_type": "str",
+                "aggregate_id": "str",
+                "from_status": "str",
+                "to_status": "str",
+                "outcome": "str",
+                "reason": "str",
+                "version": "int",
+            },
+            sensitivity=Sensitivity.INTERNAL,
+            retention=Retention.AUDIT,
+            ordering_key="aggregate_id",
+            allowed_consumers=("RuntimeCoordinator", "ProjectionService", "UI"),
+        ),
         # ── U3 Wait / Checkpoint / Lease / Effect / Recovery (§12-14, §30 U3) ──
         EventSpec(
             event_type="runtime.wait_created",
