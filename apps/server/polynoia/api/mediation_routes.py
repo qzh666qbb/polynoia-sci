@@ -66,6 +66,19 @@ async def get_conversation_cost_signal(conv_id: str):
     return {"signal": await observe_cost_signal(conv_id)}
 
 
+@router.get("/api/conversations/{conv_id}/run-warnings")
+async def get_conversation_run_warnings(conv_id: str):
+    """Read-only long-run warnings for a conversation's latest Run (NodeVerdict P1-3).
+
+    Replayed live from the ledger lifecycle stream; ``report`` is null when shadow
+    is off, there is no Run, or evidence is insufficient. Warnings are INFERENCES
+    (band=inferred, capped 0.95), never facts, and never gate — a hint, not a verdict.
+    """
+    from polynoia.mediation.run_warnings import observe_run_warnings
+
+    return {"report": await observe_run_warnings(conv_id)}
+
+
 @router.get("/api/mediation/runs/{run_id}/trace")
 async def get_run_trace(run_id: str, branch_id: str | None = None, through_seq: int | None = None):
     """Authorized Trace projections + frames for a Run (read-only)."""
