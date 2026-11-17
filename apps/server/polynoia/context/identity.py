@@ -112,6 +112,7 @@ def build_identity_layer(
     member_role: str | None = None,
     is_orchestrator: bool = False,
     is_group: bool = False,
+    session_id: str | None = None,
 ) -> ContextLayer:
     """Render L1 identity block for the given agent.
 
@@ -127,7 +128,12 @@ def build_identity_layer(
     may present their own deliverables. The tool-discipline blurb is keyed off
     the EFFECTIVE tool role (effective_tool_role) — the same source the adapter
     pool uses to gate the real toolset — NOT the persona-label ``agent.tool_role``,
-    so the prompt can't drift from the actual toolset."""
+    so the prompt can't drift from the actual toolset.
+
+    ``session_id`` (LingFrame P0-1) is the conversation id used as the sticky
+    routing key: when a skill has published version weights, this session reads a
+    single pinned version turn after turn. None (or an unrouted skill) serves the
+    live folder exactly as before."""
     from polynoia.tool_policy import effective_tool_role
 
     setup = agent.setup
@@ -188,21 +194,34 @@ def build_identity_layer(
     # ability — bound per-contact via the contact editor.
     skills = getattr(agent, "skills", None) or []
     if skills:
+        from polynoia.skill_routing import SKILL_ROUTER
         from polynoia.skills import (
             native_skill_package_name,
             read_skill_instructions,
+            skill_versions,
             supports_native_skills,
         )
 
         parts.append("")
         parts.append("## 你已装配的技能")
         for s in skills:
-            fallback = read_skill_instructions(s.name) or {}
+            # LingFrame P0-1: session-sticky version selection. Only engages when an
+            # operator has published weights AND a session key exists; the in-memory
+            # has_routing guard keeps the default (unrouted) path free of disk I/O.
+            version: str | None = None
+            if session_id is not None and SKILL_ROUTER.has_routing(s.name):
+                available = [v["version"] for v in skill_versions(s.name)]
+                version = SKILL_ROUTER.select_version(
+                    s.name, session_key=session_id, available=available
+                )
+            fallback = read_skill_instructions(s.name, version) or {}
             desc = s.description or fallback.get("description")
             # Explicit per-contact overrides remain inline. Package instructions
             # are otherwise left to native progressive disclosure; only future
             # adapters or non-portable packages receive the full fallback.
-            native = supports_native_skills(adapter_id) and bool(native_skill_package_name(s.name))
+            native = supports_native_skills(adapter_id) and bool(
+                native_skill_package_name(s.name, version)
+            )
             instructions = (s.instructions or "").strip()
             if not instructions and not native:
                 instructions = fallback.get("instructions", "")

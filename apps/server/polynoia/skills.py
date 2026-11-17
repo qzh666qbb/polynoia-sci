@@ -29,16 +29,23 @@ import re
 import shutil
 import uuid
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from polynoia.governance import skill_manifest as _sm
 from polynoia.governance import skill_signature as _ss
 from polynoia.governance.skill_trust import session_has_untrusted_skill, source_trusted
+from polynoia.runtime.events import payload_hash
 from polynoia.settings import settings
 
 _NAME_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 _NATIVE_SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 BUILTIN_SKILLS_DIR = Path(__file__).resolve().parent / "builtin_skills"
+# LingFrame P0-1: immutable version snapshots live under the skill folder so the
+# live <name>/ path (what every existing resolver returns) is unchanged. A dotfile
+# dir is excluded from native delivery copies and never mistaken for a skill.
+VERSIONS_DIRNAME = ".versions"
+VERSION_INDEX_FILENAME = "index.json"
 # Sidecar registry of installed-skill provenance (origin + source). A dotfile so
 # it is never mistaken for a skill folder by _iter_skill_dirs. Trust is always
 # re-derived from the current whitelist, so revoking trust takes effect without
@@ -94,15 +101,16 @@ def _parse_skill_md(folder: Path) -> dict:
     return meta
 
 
-def read_skill_instructions(name: str) -> dict | None:
-    """Load a bound skill's metadata and body from its SKILL.md.
+def _safe_version(version: str) -> str:
+    """Sanitize a version path component (rejects traversal / empty / dot-only)."""
+    v = (version or "").strip()
+    if not v or v in (".", "..") or not _NAME_RE.match(v):
+        return ""
+    return v
 
-    This is the inline-prompt fallback for adapters or sessions that do not
-    expose native skill discovery to the model.
-    """
-    folder = find_skill_dir(name)
-    if folder is None:
-        return None
+
+def _skill_content(folder: Path) -> dict | None:
+    """Read a skill folder's SKILL.md into {name, description, instructions, path}."""
     md = folder / "SKILL.md"
     if not md.is_file():
         return None
@@ -113,6 +121,19 @@ def read_skill_instructions(name: str) -> dict | None:
         if end != -1:
             body = text[end + 4 :].lstrip()
     return {**_parse_skill_md(folder), "instructions": body.strip(), "path": str(folder)}
+
+
+def read_skill_instructions(name: str, version: str | None = None) -> dict | None:
+    """Load a bound skill's metadata and body from its SKILL.md.
+
+    This is the inline-prompt fallback for adapters or sessions that do not
+    expose native skill discovery to the model. ``version`` selects an immutable
+    snapshot under ``.versions/`` (LingFrame P0-1); None serves the live folder.
+    """
+    folder = find_skill_dir(name, version)
+    if folder is None:
+        return None
+    return _skill_content(folder)
 
 
 def _manifest_governance(folder: Path, *, lang: str = "zh") -> dict:
@@ -254,36 +275,49 @@ def session_has_untrusted_bound_skill(bound_names: Iterable[str]) -> bool:
     )
 
 
-def find_skill_dir(name: str) -> Path | None:
-    """Resolve an available skill folder by safe name."""
+def find_skill_dir(name: str, version: str | None = None) -> Path | None:
+    """Resolve an available skill folder by safe name.
+
+    ``version`` (LingFrame P0-1) resolves the immutable ``.versions/<version>/``
+    snapshot, or None when that exact version is absent — a requested version is
+    never silently downgraded to the live folder. None serves the live folder.
+    """
     safe = _safe_name(name)
     if not safe:
         return None
     installed = settings.skills_dir / safe
-    if installed.is_dir():
-        return installed
-    builtin = BUILTIN_SKILLS_DIR / safe
-    if builtin.is_dir():
-        return builtin
-    return None
+    base = installed if installed.is_dir() else BUILTIN_SKILLS_DIR / safe
+    if not base.is_dir():
+        return None
+    if version is None:
+        return base
+    sv = _safe_version(version)
+    if not sv:
+        return None
+    vdir = base / VERSIONS_DIRNAME / sv
+    return vdir if vdir.is_dir() else None
 
 
-def native_skill_package_name(name: str) -> str | None:
+def native_skill_package_name(name: str, version: str | None = None) -> str | None:
     """Return the portable Agent Skills name when a package is native-safe.
 
     Claude Code, Codex, and OpenCode all consume Agent Skills-style packages.
     OpenCode enforces the strictest common name/description contract, so use
     that as the portability gate. Packages outside the contract stay usable
     through Polynoia's inline fallback instead of silently disappearing.
+    ``version`` gates the selected snapshot (LingFrame P0-1), None the live folder.
     """
-    folder = find_skill_dir(name)
+    folder = find_skill_dir(name, version)
     if folder is None:
         return None
     meta = _parse_skill_md(folder)
     native_name = str(meta.get("name") or "")
     description = str(meta.get("description") or "")
+    # Compare against the skill's CANONICAL name, not the resolved folder basename:
+    # a version snapshot lives in .versions/<v>/ (basename = version) but its package
+    # name is still the skill name, so it stays natively deliverable under that name.
     if (
-        native_name != folder.name
+        native_name != _safe_name(name)
         or len(native_name) > 64
         or not _NATIVE_SKILL_NAME_RE.fullmatch(native_name)
         or not 1 <= len(description) <= 1024
@@ -300,7 +334,11 @@ def _validate_skill_package(source: Path) -> None:
 
 
 def _copy_validated_skill_package(source: Path, destination: Path) -> None:
-    shutil.copytree(source, destination, ignore=shutil.ignore_patterns(".git"))
+    # Exclude the version archive: native delivery copies ONE resolved folder (the
+    # live folder or a single .versions/<v>/ snapshot), never the nested archive.
+    shutil.copytree(
+        source, destination, ignore=shutil.ignore_patterns(".git", VERSIONS_DIRNAME)
+    )
 
 
 def copy_skill_package(source: Path, destination: Path) -> None:
@@ -469,3 +507,140 @@ def remove_skill(name: str) -> bool:
             )
         return True
     return False
+
+
+# ── Version snapshots (LingFrame P0-1) ─────────────────────────────────
+#
+# Additive to the single-folder model: the live <name>/ folder is unchanged and
+# every existing resolver still returns it by default. Immutable snapshots live
+# under <name>/.versions/<version>/ with an index.json manifest (id/version/hash).
+# Gray-release SELECTION is skill_routing.py's job; this section only stores and
+# deletes the version FILES. remove_skill_version is the deletion step that follows
+# a successful router.retire drain — it does not itself drain in-flight references.
+
+
+def _version_index_path(base: Path) -> Path:
+    return base / VERSIONS_DIRNAME / VERSION_INDEX_FILENAME
+
+
+def _load_version_index(base: Path) -> dict[str, dict]:
+    path = _version_index_path(base)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_version_index(base: Path, index: dict[str, dict]) -> None:
+    path = _version_index_path(base)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(index, ensure_ascii=False, indent=2, sort_keys=True), "utf-8"
+    )
+
+
+def _version_hash(skill_id: str, version: str, folder: Path) -> str:
+    """Content fingerprint of a version's PROMPT (SKILL.md name/description/body).
+
+    Reuses the platform's one hashing convention (runtime.events.payload_hash, same
+    as contracts / provenance). Honest scope: this fingerprints the prompt text, not
+    arbitrary binary resources — a skill is a prompt package, not a compiled artifact.
+    """
+    content = _skill_content(folder) or {}
+    return payload_hash(
+        {
+            "skill_id": skill_id,
+            "version": version,
+            "name": content.get("name"),
+            "description": content.get("description"),
+            "instructions": content.get("instructions", ""),
+        }
+    )
+
+
+def skill_versions(name: str) -> list[dict]:
+    """List a skill's stored version snapshots [{version, hash, created_at, path}].
+
+    Derived from the on-disk ``.versions/<v>/`` folders (so a manually placed folder
+    is still listed) enriched with the index manifest. Empty when no versions exist —
+    the default for every single-version skill, which keeps routing off its hot path.
+    """
+    base = find_skill_dir(name)
+    if base is None:
+        return []
+    vroot = base / VERSIONS_DIRNAME
+    if not vroot.is_dir():
+        return []
+    index = _load_version_index(base)
+    out: list[dict] = []
+    for d in sorted(vroot.iterdir()):
+        if d.is_dir() and (d / "SKILL.md").is_file() and _safe_version(d.name):
+            rec = index.get(d.name) or {}
+            out.append(
+                {
+                    "version": d.name,
+                    "hash": rec.get("hash"),
+                    "created_at": rec.get("created_at"),
+                    "path": str(d),
+                }
+            )
+    return out
+
+
+def install_skill_version(name: str, version: str, source: str | Path) -> dict:
+    """Snapshot a skill folder as an immutable ``.versions/<version>/`` of an already
+    installed skill. Records {skill_id, version, hash, created_at} in the index. The
+    live folder is untouched; publishing weight / routing is a separate explicit step
+    (skill_routing.publish_version, new versions default to weight 0)."""
+    safe = _safe_name(name)
+    sv = _safe_version(version)
+    if not safe or not sv:
+        raise ValueError("valid skill name and version required")
+    base = find_skill_dir(safe)
+    if base is None:
+        raise ValueError(f"skill not installed: {safe}")
+    src = Path(source).expanduser()
+    if not src.is_dir() or not (src / "SKILL.md").is_file():
+        raise ValueError(f"version source is not a skill folder: {src}")
+    _validate_skill_package(src)
+    dest = base / VERSIONS_DIRNAME / sv
+    if dest.exists():
+        shutil.rmtree(dest, ignore_errors=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _copy_validated_skill_package(src, dest)
+    digest = _version_hash(safe, sv, dest)
+    index = _load_version_index(base)
+    index[sv] = {
+        "skill_id": safe,
+        "version": sv,
+        "hash": digest,
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+    _write_version_index(base, index)
+    return {"skill_id": safe, "version": sv, "hash": digest, "path": str(dest)}
+
+
+def remove_skill_version(name: str, version: str) -> bool:
+    """Delete ONE precise version snapshot + its index entry. The live folder and
+    sibling versions are untouched (so retiring ``v1`` never removes ``v10``). Call
+    ``skill_routing.SKILL_ROUTER.retire`` first to prove no in-flight reference remains;
+    this function is the file-deletion step, not the drain proof."""
+    safe = _safe_name(name)
+    sv = _safe_version(version)
+    if not safe or not sv:
+        return False
+    base = find_skill_dir(safe)
+    if base is None:
+        return False
+    dest = base / VERSIONS_DIRNAME / sv
+    if not dest.is_dir():
+        return False
+    shutil.rmtree(dest, ignore_errors=True)
+    index = _load_version_index(base)
+    if sv in index:
+        index.pop(sv, None)
+        _write_version_index(base, index)
+    return True

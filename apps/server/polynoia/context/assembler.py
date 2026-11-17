@@ -93,6 +93,7 @@ async def build_context_for_turn(
             member_role=member_role,
             is_orchestrator=_is_orch,
             is_group=_is_group,
+            session_id=conv_id,
         )
     )
 

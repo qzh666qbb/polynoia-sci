@@ -2240,17 +2240,28 @@ class Sandbox:
         explicit per-session name allowlist.
         """
         dest_root = self.native_skill_root(adapter_id)
+        from polynoia.skill_routing import SKILL_ROUTER
         from polynoia.skills import (
             copy_skill_package,
             find_skill_dir,
             native_skill_package_name,
+            skill_versions,
         )
 
         resolved: dict[str, Path] = {}
         for raw in names:
             requested = (raw or "").strip()
-            src = find_skill_dir(requested)
-            native_name = native_skill_package_name(requested)
+            # LingFrame P0-1: place the SAME session-sticky version the identity
+            # layer reads, so native delivery and inline prompt never disagree.
+            # self.conv_id is the routing key; unrouted skills resolve to None.
+            version: str | None = None
+            if SKILL_ROUTER.has_routing(requested):
+                available = [v["version"] for v in skill_versions(requested)]
+                version = SKILL_ROUTER.select_version(
+                    requested, session_key=self.conv_id, available=available
+                )
+            src = find_skill_dir(requested, version)
+            native_name = native_skill_package_name(requested, version)
             if src is None or not src.is_dir() or native_name is None:
                 continue
             # Use the canonical installed directory name, never request input,
