@@ -2284,6 +2284,43 @@ const STR = {
 		zh: "无法判定因果，保持存疑，不强行归因",
 		en: "Causality undetermined — left ambiguous, never forced",
 	},
+
+	/* NodeVerdict P1-1: streaming import of an EXTERNAL trace file (not the ledger). */
+	traceImportMode: { zh: "外部文件", en: "Import file" },
+	traceImportPick: { zh: "选择 JSON 文件…", en: "Choose a JSON file…" },
+	traceImportReset: { zh: "清除", en: "Clear" },
+	traceImportDrop: { zh: "选择或拖入一个 .json 外部 trace 文件", en: "Choose or drop a .json external trace file" },
+	traceImportHint: {
+		zh: "只读查看外部文件（OTel JSON / 实验事件流 / 台账导出）· 不替换 SQLite 台账读取路径 · ≥10MB 在 Worker 流式解析不卡 UI",
+		en: "Read-only view of an external file (OTel JSON / event stream / ledger export) · never replaces the SQLite ledger read path · ≥10MB streams in a Worker without blocking the UI",
+	},
+	traceImportStreaming: { zh: "Worker 流式解析中", en: "Streaming in Worker" },
+	traceImportFastPath: { zh: "快速解析（小文件）", en: "Fast parse (small file)" },
+	traceImportRead: { zh: "已读", en: "read" },
+	traceImportEvents: { zh: "事件", en: "Events" },
+	traceImportSpans: { zh: "跨度", en: "Spans" },
+	traceImportClosed: { zh: "已闭合", en: "Closed" },
+	traceImportOpen: { zh: "未闭合", en: "Open" },
+	traceImportErrors: { zh: "出错", en: "Errors" },
+	traceImportSkipped: { zh: "跳过畸形", en: "Skipped" },
+	traceImportRetained: { zh: "保留", en: "Retained" },
+	traceImportTruncated: {
+		zh: "保留上限截断 · 聚合统计仍覆盖全量（有损降级，非静默截断）",
+		en: "Retained cap truncated · aggregates still cover the full stream (lossy degradation, not a silent cut)",
+	},
+	traceImportSourceArray: { zh: "事件数组（流式）", en: "Event array (streamed)" },
+	traceImportSourceOtel: { zh: "OTel 对象（整体解析，非流式）", en: "OTel object (parsed in full, not streamed)" },
+	traceImportExternalLabel: {
+		zh: "外部文件视图 · 非治理投影：闭合=文件已记录（事实），未闭合=推断；时长未知不伪造 0",
+		en: "External file view · not a governed projection: closed = recorded in the file (fact), open = inferred; unknown duration is never a fake 0",
+	},
+	traceImportDurationDist: { zh: "时长分布（全量分桶）", en: "Duration distribution (full, bucketed)" },
+	traceImportLanes: { zh: "泳道（全量计数）", en: "Lanes (full counts)" },
+	traceImportShowDetail: { zh: "显示瀑布明细", en: "Show waterfall detail" },
+	traceImportHideDetail: { zh: "隐藏瀑布明细", en: "Hide waterfall detail" },
+	traceImportAggregateFirst: { zh: "聚合先行 · 明细按需", en: "Aggregate first · detail on demand" },
+	traceImportEmpty: { zh: "文件中没有可识别的 trace 事件", en: "No recognizable trace events in the file" },
+	traceImportError: { zh: "导入失败", en: "Import failed" },
 } as const;
 
 export type TKey = keyof typeof STR;

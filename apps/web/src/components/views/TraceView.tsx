@@ -16,9 +16,10 @@
  *
  * 视觉：沿用系统暖纸编辑风 — 主题 token、语义状态色、font-display 标题、骨架屏。
  */
-import { Activity, ArrowLeftRight, Info, Loader2, RefreshCw, Waypoints } from "lucide-react";
+import { Activity, ArrowLeftRight, FileUp, Info, Loader2, RefreshCw, Waypoints } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { CausalDagView } from "../trace/CausalDagView";
+import { TraceImportPanel } from "../trace/TraceImportPanel";
 import { TraceDiffPanel } from "../trace/TraceDiffPanel";
 import { TraceWaterfall } from "../trace/TraceWaterfall";
 import { api } from "../../lib/api";
@@ -83,9 +84,12 @@ export function TraceView() {
 	const [loading, setLoading] = useState(true);
 	const [err, setErr] = useState<string | null>(null);
 	const [level, setLevel] = useState<TraceProjectionLevel>("governed_detail");
-	const [mode, setMode] = useState<"waterfall" | "dag" | "diff">("waterfall");
+	const [mode, setMode] = useState<"waterfall" | "dag" | "diff" | "import">("waterfall");
 
 	const convId = activeConvId;
+	// Waterfall/DAG are conv-scoped (governed projection); diff is project-scoped;
+	// import is an external file view, independent of any conversation.
+	const convScoped = mode === "waterfall" || mode === "dag";
 
 	const reload = useCallback(async () => {
 		if (!convId) {
@@ -123,13 +127,13 @@ export function TraceView() {
 					<h1 className="font-display text-[17px] font-medium tracking-wide text-[var(--color-fg)]">
 						{t("trace", lang)}
 					</h1>
-					{mode !== "diff" && data?.run_id && (
+					{convScoped && data?.run_id && (
 						<span className="text-[11px] text-[var(--color-fg-3)] bg-[var(--color-surface-2)] rounded-full px-2 py-0.5 font-mono tabular">
 							{data.run_id}
 						</span>
 					)}
 					<div className="flex-1" />
-					{mode !== "diff" && (
+					{convScoped && (
 						<button
 							type="button"
 							onClick={() => void reload()}
@@ -143,14 +147,15 @@ export function TraceView() {
 				<div className="flex items-center gap-2 px-5 pb-3 flex-wrap">
 					<Segmented
 						value={mode}
-						onChange={(v) => setMode(v as "waterfall" | "dag" | "diff")}
+						onChange={(v) => setMode(v as "waterfall" | "dag" | "diff" | "import")}
 						options={[
 							{ value: "waterfall", label: t("traceWaterfall", lang), icon: <Activity size={12} /> },
 							{ value: "dag", label: t("traceDag", lang), icon: <Waypoints size={12} /> },
 							{ value: "diff", label: t("traceDiffMode", lang), icon: <ArrowLeftRight size={12} /> },
+							{ value: "import", label: t("traceImportMode", lang), icon: <FileUp size={12} /> },
 						]}
 					/>
-					{mode !== "diff" && (
+					{convScoped && (
 						<>
 							<span className="text-[11px] text-[var(--color-fg-4)] ml-1">{t("traceLevel", lang)}</span>
 							<Segmented
@@ -166,7 +171,7 @@ export function TraceView() {
 			</div>
 
 			{/* Honest disclosures — always visible, server-derived (conv-scoped modes). */}
-			{mode !== "diff" && data && (
+			{convScoped && data && (
 				<div className="flex-shrink-0 flex flex-col gap-1.5 px-5 py-2 border-b border-[var(--color-line)]">
 					{data.mediation_enabled === false ? (
 						<Banner text={t("traceDisabled", lang)} />
@@ -189,7 +194,9 @@ export function TraceView() {
 			)}
 
 			{/* Body */}
-			{mode === "diff" ? (
+			{mode === "import" ? (
+				<TraceImportPanel />
+			) : mode === "diff" ? (
 				<TraceDiffPanel />
 			) : !convId ? (
 				<div className="flex-1 grid place-items-center text-[12.5px] text-[var(--color-fg-3)] px-6 text-center">
