@@ -148,6 +148,15 @@ async def lifespan(_app: FastAPI):
     except Exception:
         logging.getLogger("polynoia.main").exception("contract freeze failed")
 
+    # LingFrame P1-2: assert the tool-invocation interception order contract at
+    # startup. Unlike the advisory drift check above, this is FAIL-FAST: a violated
+    # order invariant (e.g. the L3 floor falling behind the full_access short-circuit)
+    # is a programming error that must block boot, not a warning. It only declares
+    # and probes order — no decision logic is changed and no call is gated here.
+    from polynoia.mcp.intercept_chain import assert_intercept_contract
+
+    assert_intercept_contract()
+
     # U3 recovery scanner (§13.4): a prior instance may have died mid-turn, leaving
     # Runs whose lease expired. Detect them and establish a fenced recovery point,
     # or fail closed with an explicit reason (§13.5). Flagged + exception-isolated so
