@@ -1,0 +1,106 @@
+# EXAMPLE workflow — copy into .github/workflows/ and adapt the two paths below.
+# NodeVerdict P0-3: the CI shell over the SAME metric-contract gate the
+# check_metrics MCP tool uses (scripts/check_metrics_cli.py imports
+# research/metric_contract.py::validate_submission — zero logic copy).
+#
+# Why this shape (the perf-gate.yml反面教材, NodeVerdict §3.7):
+#   A gate step written as a bare `python …` under GitHub's default `bash -e`
+#   ABORTS the instant the gate exits non-zero, so the FAIL comment step never
+#   runs — the failure is swallowed silently. Two fixes here:
+#     1. wrap the gate in `if ! …; then …` and capture $? explicitly, so a FAIL
+#        is recorded (report + exit code) BEFORE the step re-exits with that code;
+#     2. the comment step is `if: always()`, so it posts on PASS *and* FAIL.
+#   The comment is deduped by a hidden marker (update-in-place, not spam).
+#
+# Honesty carried straight from the gate (the CLI relaxes NOTHING):
+#   - a required contract metric with no data is a FAIL, never a pass/skip;
+#   - a `waived` baseline passes by human decision — the report prints
+#     baseline.status + decision_ref so it is transparent, not disguised;
+#   - the advisory regression severity budget is surfaced but NEVER gates.
+name: metric-contract-gate (example)
+
+on:
+  pull_request:
+    paths:
+      - "baselines/**"
+      - "scripts/check_metrics_cli.py"
+      - "apps/server/polynoia/research/metric_contract.py"
+
+permissions:
+  contents: read
+  pull-requests: write # needed to post/update the gate comment
+
+env:
+  # Adapt these to the baseline + submission this PR is gating.
+  CONTRACT: baselines/main/metric_contract.json
+  METRICS: experiments/submission/metrics.json
+  MARKER: "<!-- polynoia-metric-contract-gate -->"
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Sync server env (so `polynoia` is importable)
+        run: cd apps/server && uv sync --extra dev
+
+      - name: Run metric-contract gate
+        id: gate
+        # `if ! …` + explicit exit keeps a FAIL from aborting before we capture
+        # the report and code (the bash -e defect). We do NOT swallow the code:
+        # the step re-exits with it, so the job still fails on 1 (gate) / 2 (input).
+        run: |
+          set +e
+          if uv run --project apps/server python scripts/check_metrics_cli.py \
+              --contract "$CONTRACT" \
+              --metrics "$METRICS" \
+              --report metric-gate-report.md; then
+            code=0
+          else
+            code=$?
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # 0=pass, 1=gate fail, 2=input/config error (not a verdict).
+          exit "$code"
+
+      - name: Comment gate result (PASS and FAIL)
+        # always() is the second half of the fix: this runs even when the gate
+        # step failed, so the FAIL explanation always reaches the PR.
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          CODE: ${{ steps.gate.outputs.code }}
+        run: |
+          set -euo pipefail
+          if [ -f metric-gate-report.md ]; then
+            body="$(cat metric-gate-report.md)"
+          else
+            # exit 2 (input/config error) returns before writing a report.
+            body="_Gate could not run (input/config error, exit ${CODE}). Check CONTRACT/METRICS paths and JSON validity._"
+          fi
+          case "$CODE" in
+            0) verdict="PASS ✅" ;;
+            1) verdict="FAIL ❌" ;;
+            *) verdict="INPUT/CONFIG ERROR ⚠️ (exit ${CODE})" ;;
+          esac
+          printf '%s\n## Metric contract gate — %s\n\n%s\n' \
+            "$MARKER" "$verdict" "$body" > comment.md
+          # Dedup: find our marker comment and update it in place; else create.
+          existing="$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.body | contains(\"$MARKER\")) | .id" | head -n1)"
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$existing" \
+              -F body=@comment.md >/dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR/comments" \
+              -F body=@comment.md >/dev/null
+          fi

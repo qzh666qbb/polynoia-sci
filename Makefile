@@ -1,4 +1,4 @@
-.PHONY: help dev server web build test test-server test-web lint format types migrate clean install
+.PHONY: help dev server web build test test-server test-web lint format types check-metrics migrate clean install
 
 # Auto-detect the JS package manager. Prefer pnpm (canonical), fall back
 # to npm workspaces (npm 7+ supports the same package.json layout). All
@@ -20,6 +20,7 @@ help:
 	@echo "  make server         Run server only (uvicorn --reload)"
 	@echo "  make web            Run web only (vite dev)"
 	@echo "  make types          Generate TS types from Pydantic schemas"
+	@echo "  make check-metrics  CI gate over a baseline metric contract (ARGS=\"--contract … --metrics …\")"
 	@echo "  make migrate        Run pending Alembic migrations"
 	@echo "  make test           Run all tests"
 	@echo "  make lint           Run linters (ruff + biome)"
@@ -56,6 +57,13 @@ build:
 
 types:
 	cd apps/server && uv run python -m scripts.gen_ts_types ../../packages/shared/src/
+
+# NodeVerdict P0-3: the CI shell over the SAME gate as the check_metrics MCP
+# tool (scripts/check_metrics_cli.py imports validate_submission, zero copy).
+# Exit 0=pass / 1=gate fail / 2=input error. Pass args via ARGS, e.g.:
+#   make check-metrics ARGS="--contract baselines/x/metric_contract.json --metrics sub.json --report gate.md"
+check-metrics:
+	cd apps/server && uv run python ../../scripts/check_metrics_cli.py $(ARGS)
 
 test: test-server test-web
 
