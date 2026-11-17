@@ -23,6 +23,7 @@ import type {
 	ReproReproduceReport,
 	ResolveCheckpointResult,
 	RespondCheckpointResult,
+	RunWarningsReport,
 	ScienceOutput,
 	Server,
 	SkillPackage,
@@ -1626,6 +1627,13 @@ export const api = {
 	 * is no deviation or insufficient history. A hint, never a gate. */
 	getCostSignal: (convId: string) =>
 		getJSON<{ signal: CostSignal | null }>(`/api/conversations/${convId}/cost-signal`),
+
+	/** Read-only long-run warnings (NodeVerdict P1-3). report is null when shadow is
+	 * off / no Run / insufficient evidence. Warnings are inferences, never a gate. */
+	getRunWarnings: (convId: string) =>
+		getJSON<{ report: RunWarningsReport | null }>(
+			`/api/conversations/${convId}/run-warnings`,
+		),
 
 	/** Ask the mediator a progress question. Released only via the Output
 	 * ReleaseGate; content is null for shadow/denied. Idempotent by evidence+hash. */

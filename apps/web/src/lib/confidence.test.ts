@@ -57,6 +57,8 @@ describe("reasonKey maps server reason codes", () => {
 		expect(reasonKey("unclosed_outcome")).toBe("confidenceReasonUnclosed");
 		expect(reasonKey("gap_healed")).toBe("confidenceReasonGapHealed");
 		expect(reasonKey("explicit_causation")).toBe("confidenceReasonExplicitCausation");
+		expect(reasonKey("blame_inference")).toBe("confidenceReasonBlameInference");
+		expect(reasonKey("unknown_duration")).toBe("confidenceReasonUnknownDuration");
 		expect(reasonKey("not_a_code")).toBeNull();
 	});
 });

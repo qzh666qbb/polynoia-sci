@@ -1921,6 +1921,27 @@ const STR = {
 	},
 	costSignalMedian: { zh: "历史中位数", en: "historical median" },
 	costSignalDays: { zh: "天样本", en: "day samples" },
+	/* NodeVerdict P1-3: read-only long-run warnings (inference, never a gate). */
+	runWarningsTitle: { zh: "长运行预警", en: "Long-run warnings" },
+	runWarningsHint: {
+		zh: "只读推断，不阻断执行：哪个 Attempt 在拖垮整体、哪个挂起最可疑",
+		en: "Read-only inference, does not block: which Attempt drags the Run down, which hang is most suspicious",
+	},
+	runWarningSeverityWarning: { zh: "预警", en: "Warning" },
+	runWarningScore: { zh: "评分", en: "score" },
+	runWarningBaseline: { zh: "基线", en: "baseline" },
+	runWarningWindow: { zh: "滑窗", en: "window" },
+	runWarningEvidence: { zh: "证据置信度", en: "evidence" },
+	runWarningClosed: { zh: "已闭合", en: "closed" },
+	runWarningOpenCount: { zh: "未闭合", en: "open" },
+	runWarningUnknownDuration: { zh: "时长未知", en: "duration unknown" },
+	runWarningOpen: { zh: "挂起中", en: "hanging" },
+	runWarningError: { zh: "出错", en: "error" },
+	runWarningBlame: { zh: "归因", en: "blame" },
+	runWarningOverflow: {
+		zh: "事件超出上限，预警为有损降级（非静默截断）",
+		en: "Event cap exceeded; warnings are a named lossy degradation (not silent truncation)",
+	},
 	mediatorSession: { zh: "中介会话", en: "Mediator session" },
 	modeOff: { zh: "关闭", en: "Off" },
 	modeShadow: { zh: "影子", en: "Shadow" },
@@ -2144,6 +2165,8 @@ const STR = {
 	confidenceReasonNoSourceRef: { zh: "无来源引用", en: "No source ref" },
 	confidenceReasonInsufficientSamples: { zh: "样本不足", en: "Insufficient samples" },
 	confidenceReasonExplicitCausation: { zh: "显式因果父边", en: "Explicit causation" },
+	confidenceReasonBlameInference: { zh: "因果归因是推断", en: "Blame is an inference" },
+	confidenceReasonUnknownDuration: { zh: "时长未知·未伪造0", en: "Duration unknown, never faked 0" },
 
 	/* NodeVerdict P0-1: execution-level trace waterfall + causal DAG. */
 	trace: { zh: "执行轨迹", en: "Trace" },

@@ -72,6 +72,8 @@ const REASON_KEY: Record<string, TKey> = {
 	no_source_ref: "confidenceReasonNoSourceRef",
 	insufficient_samples: "confidenceReasonInsufficientSamples",
 	explicit_causation: "confidenceReasonExplicitCausation",
+	blame_inference: "confidenceReasonBlameInference",
+	unknown_duration: "confidenceReasonUnknownDuration",
 };
 
 /** Localized label key for a server reason code, or null if unmapped. */

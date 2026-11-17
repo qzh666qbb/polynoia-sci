@@ -977,6 +977,46 @@ export type CostSignal = {
 	note: string;
 };
 
+/** One long-run warning (NodeVerdict P1-3). An INFERENCE (blame/severity), never
+ * a fact: band is always "inferred", confidence capped at 0.95 and sample-discounted.
+ * duration_ms is null for an open/unknown op (never a fabricated 0). */
+export type RunWarning = {
+	op_id: string;
+	parent_id: string | null;
+	score: number;
+	seed: number;
+	blame: number;
+	severity: string;
+	ratio: number | null;
+	duration_ms: number | null;
+	open: boolean;
+	error: boolean;
+	status: string | null;
+	confidence: number;
+	band: string;
+	reason_codes: string[];
+};
+
+/** GET /api/conversations/{id}/run-warnings — read-only long-run observation
+ * (NodeVerdict P1-3). Replayed from the ledger; never gates. report is null when
+ * shadow is off, there is no Run, or evidence is insufficient. */
+export type RunWarningsReport = {
+	kind: string;
+	conv_id: string;
+	run_id: string;
+	baseline_ms: number | null;
+	window_ms: number;
+	percentile: number;
+	closed_count: number;
+	open_count: number;
+	evidence_confidence: number;
+	warnings: RunWarning[];
+	skipped_events: number;
+	overflow: boolean;
+	rules_version: string;
+	labels: string[];
+};
+
 /** POST /api/interaction-checkpoints/{id}/responses. applied is always false
  * here — responding queues an Intervention, it never applies guidance (§16.3). */
 export type RespondCheckpointResult = {

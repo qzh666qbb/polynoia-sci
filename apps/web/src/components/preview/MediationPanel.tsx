@@ -8,6 +8,7 @@
  * The receipt chain reads queued → injected → acknowledged; queued ≠ executed.
  */
 import {
+	Activity,
 	BellOff,
 	Check,
 	CircleDot,
@@ -28,8 +29,11 @@ import type {
 	MediationPicture,
 	MediatorMode,
 	MediatorUtterance,
+	RunWarning,
+	RunWarningsReport,
 } from "../../lib/types";
 import { useStore } from "../../store";
+import { ConfidenceBadge } from "../trace/ConfidenceBadge";
 
 function relTime(iso: string | null | undefined, lang: Lang) {
 	if (!iso) return null;
@@ -491,10 +495,128 @@ export function CostSignalChip({ signal, lang }: { signal: CostSignal; lang: Lan
 	);
 }
 
+/** One long-run warning row (NodeVerdict P1-3). An INFERENCE, never a fact: the
+ * ConfidenceBadge always reads inferred (amber, dashed); severity is a hint, not
+ * a verdict. duration is null for an open/unknown op — never a fabricated 0ms. */
+function RunWarningRow({ w, lang }: { w: RunWarning; lang: Lang }) {
+	const critical = w.severity === "critical";
+	return (
+		<div
+			data-testid="run-warning"
+			data-op-id={w.op_id}
+			data-severity={w.severity}
+			className="flex items-start gap-2 rounded-md border border-[var(--color-line)] bg-[var(--color-surface-2)] px-2 py-1.5"
+		>
+			<CircleDot
+				size={12}
+				className={`mt-0.5 flex-shrink-0 ${
+					critical ? "text-[var(--color-red)]" : "text-[var(--color-amber)]"
+				}`}
+			/>
+			<div className="min-w-0 flex-1">
+				<div className="flex flex-wrap items-center gap-1.5">
+					<span
+						className={`text-[11px] font-medium ${
+							critical ? "text-[var(--color-red)]" : "text-[var(--color-amber)]"
+						}`}
+					>
+						{critical ? t("severityCritical", lang) : t("runWarningSeverityWarning", lang)}
+					</span>
+					<span className="truncate font-mono text-[10px] text-[var(--color-fg-3)]">
+						{w.op_id}
+					</span>
+					<ConfidenceBadge confidence={w.confidence} reasons={w.reason_codes} />
+				</div>
+				<div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-[var(--color-fg-4)]">
+					<span>
+						{t("runWarningScore", lang)} {w.score.toFixed(2)}
+					</span>
+					{w.ratio != null && (
+						<span>
+							{w.ratio}× {t("runWarningBaseline", lang)}
+						</span>
+					)}
+					{w.duration_ms != null ? (
+						<span className="font-mono">{Math.round(w.duration_ms)} ms</span>
+					) : (
+						<span>{t("runWarningUnknownDuration", lang)}</span>
+					)}
+					{w.open && <span className="text-[var(--color-amber)]">{t("runWarningOpen", lang)}</span>}
+					{w.error && <span className="text-[var(--color-red)]">{t("runWarningError", lang)}</span>}
+					{w.blame > 0 && (
+						<span>
+							{t("runWarningBlame", lang)} {w.blame.toFixed(2)}
+						</span>
+					)}
+				</div>
+			</div>
+		</div>
+	);
+}
+
+/** Read-only long-run warnings section (NodeVerdict P1-3). Mirrors CostSignalChip's
+ * best-effort amber banner; reaches the panel via the existing poll cycle (Polynoia
+ * mediation is GET/polling, not SSE). Hidden when there are no warnings. */
+export function RunWarningsSection({
+	report,
+	lang,
+}: {
+	report: RunWarningsReport;
+	lang: Lang;
+}) {
+	if (report.warnings.length === 0) return null;
+	return (
+		<div
+			data-testid="mediation-run-warnings"
+			className="mx-2 my-1.5 flex flex-col gap-1.5 rounded border border-[color-mix(in_oklab,var(--color-amber)_40%,transparent)] bg-[color-mix(in_oklab,var(--color-amber)_8%,transparent)] px-2 py-1.5"
+		>
+			<div className="flex items-start gap-1.5">
+				<Activity size={12} className="mt-0.5 flex-shrink-0 text-[var(--color-amber)]" />
+				<div className="min-w-0 flex-1">
+					<div className="text-[10.5px] font-medium text-[var(--color-amber)]">
+						{t("runWarningsTitle", lang)} · {report.warnings.length}
+					</div>
+					<div className="mt-0.5 text-[10px] leading-relaxed text-[var(--color-fg-3)]">
+						{t("runWarningsHint", lang)}
+					</div>
+				</div>
+			</div>
+			<div className="flex flex-wrap items-center gap-2 px-0.5 text-[9.5px] text-[var(--color-fg-4)]">
+				{report.baseline_ms != null && (
+					<span className="font-mono">
+						{t("runWarningBaseline", lang)} P{report.percentile} {Math.round(report.baseline_ms)} ms
+					</span>
+				)}
+				<span>
+					{t("runWarningWindow", lang)} {Math.round(report.window_ms / 1000)}s
+				</span>
+				<span>
+					{t("runWarningEvidence", lang)} {(report.evidence_confidence * 100).toFixed(0)}%
+				</span>
+				<span>
+					{report.closed_count} {t("runWarningClosed", lang)} · {report.open_count}{" "}
+					{t("runWarningOpenCount", lang)}
+				</span>
+			</div>
+			<div className="flex flex-col gap-1">
+				{report.warnings.map((w) => (
+					<RunWarningRow key={w.op_id} w={w} lang={lang} />
+				))}
+			</div>
+			{report.overflow && (
+				<div data-testid="run-warnings-overflow" className="text-[9.5px] text-[var(--color-amber)]">
+					{t("runWarningOverflow", lang)}
+				</div>
+			)}
+		</div>
+	);
+}
+
 export function MediationPanel({ convId }: { convId: string }) {
 	const lang = useStore((s) => s.lang);
 	const [picture, setPicture] = useState<MediationPicture | null>(null);
 	const [costSignal, setCostSignal] = useState<CostSignal | null>(null);
+	const [runWarnings, setRunWarnings] = useState<RunWarningsReport | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
 	const [question, setQuestion] = useState("");
@@ -517,6 +639,12 @@ export function MediationPanel({ convId }: { convId: string }) {
 			setCostSignal((await api.getCostSignal(convId)).signal);
 		} catch {
 			setCostSignal(null);
+		}
+		// Best-effort read-only long-run warnings (NodeVerdict P1-3); same poll cycle.
+		try {
+			setRunWarnings((await api.getRunWarnings(convId)).report);
+		} catch {
+			setRunWarnings(null);
 		}
 	}, [convId]);
 
@@ -641,6 +769,8 @@ export function MediationPanel({ convId }: { convId: string }) {
 			)}
 
 			{costSignal && <CostSignalChip signal={costSignal} lang={lang} />}
+
+			{runWarnings && <RunWarningsSection report={runWarnings} lang={lang} />}
 
 			{!picture ? (
 				<div className="grid h-40 place-items-center text-[var(--color-fg-3)]">

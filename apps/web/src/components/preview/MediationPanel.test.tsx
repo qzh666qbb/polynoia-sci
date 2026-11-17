@@ -5,6 +5,8 @@ import type {
 	CostSignal,
 	InterventionSummary,
 	MediatorUtterance,
+	RunWarning,
+	RunWarningsReport,
 } from "../../lib/types";
 
 const state = { lang: "zh" as const };
@@ -17,6 +19,7 @@ import {
 	CheckpointCardView,
 	CostSignalChip,
 	InterventionRow,
+	RunWarningsSection,
 	UtteranceRow,
 } from "./MediationPanel";
 
@@ -272,6 +275,97 @@ describe("CostSignalChip · read-only hint (CogitoAgent P0-3)", () => {
 
 	it("never renders a blocking/action control — it is a hint, not a gate", () => {
 		const html = renderToStaticMarkup(<CostSignalChip signal={sig()} lang="zh" />);
+		expect(html).not.toContain("<button");
+		expect(html).not.toContain("cp-option");
+	});
+});
+
+describe("RunWarningsSection · read-only inference (NodeVerdict P1-3)", () => {
+	const warning = (over: Partial<RunWarning> = {}): RunWarning => ({
+		op_id: "attempt-1",
+		parent_id: null,
+		score: 1.0,
+		seed: 0.85,
+		blame: 0.0,
+		severity: "critical",
+		ratio: null,
+		duration_ms: null,
+		open: false,
+		error: true,
+		status: "failed",
+		confidence: 0.95,
+		band: "inferred",
+		reason_codes: ["blame_inference"],
+		...over,
+	});
+	const report = (over: Partial<RunWarningsReport> = {}): RunWarningsReport => ({
+		kind: "long_run_warnings",
+		conv_id: "c1",
+		run_id: "r1",
+		baseline_ms: 250,
+		window_ms: 10000,
+		percentile: 25,
+		closed_count: 3,
+		open_count: 1,
+		evidence_confidence: 1.0,
+		warnings: [warning()],
+		skipped_events: 0,
+		overflow: false,
+		rules_version: "long-run-observer/v1",
+		labels: ["预警是因果推断不是事实"],
+		...over,
+	});
+	const render_ = (r: RunWarningsReport) =>
+		renderToStaticMarkup(<RunWarningsSection report={r} lang="zh" />);
+
+	it("renders the title, the does-not-block hint and a warning row", () => {
+		const html = render_(report());
+		expect(html).toContain('data-testid="mediation-run-warnings"');
+		expect(html).toContain("长运行预警");
+		expect(html).toContain("不阻断执行");
+		expect(html).toContain('data-testid="run-warning"');
+		expect(html).toContain("attempt-1");
+	});
+
+	it("every warning badge is inferred, never fact (P0-4 ceiling)", () => {
+		const html = render_(report());
+		expect(html).toContain('data-testid="confidence-badge"');
+		expect(html).toContain('data-band="inferred"');
+		expect(html).not.toContain('data-band="fact"');
+	});
+
+	it("an open op shows 挂起中 + 时长未知, never a fabricated 0ms", () => {
+		const html = render_(
+			report({
+				baseline_ms: null,
+				closed_count: 0,
+				evidence_confidence: 0,
+				warnings: [warning({ open: true, error: false, severity: "warning", duration_ms: null })],
+			}),
+		);
+		expect(html).toContain("挂起中");
+		expect(html).toContain("时长未知");
+		expect(html).not.toContain("0 ms");
+	});
+
+	it("a failed op reads critical severity", () => {
+		const html = render_(report());
+		expect(html).toContain('data-severity="critical"');
+		expect(html).toContain("严重");
+	});
+
+	it("hidden entirely when there are no warnings", () => {
+		expect(render_(report({ warnings: [] }))).toBe("");
+	});
+
+	it("names the lossy overflow degradation rather than silently truncating", () => {
+		const html = render_(report({ overflow: true }));
+		expect(html).toContain('data-testid="run-warnings-overflow"');
+		expect(html).toContain("有损降级");
+	});
+
+	it("never renders a blocking/action control — it is a hint, not a gate", () => {
+		const html = render_(report());
 		expect(html).not.toContain("<button");
 		expect(html).not.toContain("cp-option");
 	});
