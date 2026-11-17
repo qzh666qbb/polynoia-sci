@@ -814,6 +814,14 @@ class ClaudeCodeSession:
 
         return self._lock.locked()
 
+    def retirement_resources(self) -> tuple[tuple[str, str, object], ...]:
+        """The Claude SDK owns its CLI subprocess internally and exposes no
+        pollable handle, so there is no decidable exit-code signal to report here.
+        Retirement is proven by the weakref backstop (session collectable after
+        disconnect) — we do not fabricate a subprocess pass for a child we cannot
+        see (LingFrame P1-1 honest boundary)."""
+        return ()
+
     def _stderr_tail(self, max_chars: int = 800) -> str:
         if not self._stderr_buf:
             return ""

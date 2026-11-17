@@ -1330,6 +1330,18 @@ class GenericAcpSession:
             self._connection is None or self._proc is None or self._proc.returncode is not None
         )
 
+    def retirement_resources(self) -> tuple[tuple[str, str, object], ...]:
+        """Live OS resources for provable retirement (LingFrame P1-1), captured
+        before close() nulls them: the ACP CLI child and its stderr reader task.
+        An uncancelled stderr task keeps this session alive, so the task probe and
+        the weakref backstop surface the same leak from two angles."""
+        out: list[tuple[str, str, object]] = []
+        if self._proc is not None:
+            out.append(("subprocess", "acp.cli", self._proc))
+        if self._stderr_task is not None:
+            out.append(("task", "acp.stderr", self._stderr_task))
+        return tuple(out)
+
     # ── subprocess lifecycle ────────────────────────────────
 
     def _build_polynoia_mcp_server(self, parent_env: dict[str, str]) -> dict[str, Any]:

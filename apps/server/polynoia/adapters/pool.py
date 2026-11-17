@@ -20,12 +20,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import hashlib
 import json
 import logging
 import os
 import time
-from typing import cast
+from typing import Any, cast
 
 from sqlalchemy import func, select
 
@@ -156,6 +157,52 @@ class AdapterPool:
             ):
                 await db.commit()
 
+    async def _retire_closed_sessions(
+        self,
+        items: list[tuple[tuple[str, str], AdapterSession]],
+        *,
+        drain_ok: bool = True,
+        forced: bool = False,
+    ) -> None:
+        """Close already-detached sessions, then PROVE resource reclamation before
+        announcing retirement (LingFrame P1-1). Consumes ``items``. Every session is
+        fully released before one batch ``gc.collect()`` so the weakref backstop
+        reflects the real reference graph (an uncancelled background task keeps its
+        session alive and is surfaced as a leak). Best-effort: verification / event
+        failures never gate recycling (recorder "never gate business" law)."""
+        from polynoia.runtime import retirement
+
+        prepared: list[tuple[tuple[str, str], str, Any, Any, Any]] = []
+        while items:
+            key, sess = items.pop()
+            sid = str(getattr(sess, "session_id", "") or "")
+            try:
+                ref, handles, checks = await retirement.close_and_probe(sess)
+            except Exception:
+                ref, handles, checks = None, (), []
+            prepared.append((key, sid, ref, handles, checks))
+            del sess
+        gc.collect()
+        for key, sid, ref, handles, checks in prepared:
+            agent_id, conv_id = key
+            verdict = retirement.finalize_retirement(
+                f"{agent_id}:{conv_id}",
+                ref,
+                handles,
+                checks,
+                drain_ok=drain_ok,
+                forced=forced,
+            )
+            with contextlib.suppress(Exception):
+                await retirement.record_retirement_event(
+                    verdict,
+                    aggregate_type="harness_session",
+                    aggregate_id=conv_id,
+                    conv_id=conv_id,
+                    idempotency_suffix=sid,
+                    handles=handles,
+                )
+
     async def reap_idle(self, ttl: float = _SESSION_IDLE_TTL) -> int:
         """Close + drop sessions untouched for more than ``ttl`` seconds.
 
@@ -178,16 +225,15 @@ class AdapterPool:
                 self._invalidate_after_turn.discard(k)
                 if s is not None:
                     popped.append((k, s))
-        for key, session in popped:
+            s = None  # drop the lingering loop ref so the driver can prove collectability
+        keys = [k for k, _ in popped]
+        for key in keys:
             with contextlib.suppress(Exception):
                 await self._set_binding_state(key, "detached")
-            with contextlib.suppress(Exception):
-                await session.close()
-        if popped:
-            logger.info(
-                "reaped %d idle adapter session(s): %s", len(popped), [k for k, _ in popped]
-            )
-        return len(popped)
+        await self._retire_closed_sessions(popped)
+        if keys:
+            logger.info("reaped %d idle adapter session(s): %s", len(keys), keys)
+        return len(keys)
 
     async def get_session(
         self,
@@ -719,7 +765,7 @@ class AdapterPool:
         """
 
         affected_agents = {a for a in (agent_ids or set()) if a != "you"}
-        to_close: list[AdapterSession] = []
+        to_close: list[tuple[tuple[str, str], AdapterSession]] = []
         marked = 0
         from polynoia.storage import repo as storage_repo
         from polynoia.storage.db import SessionLocal
@@ -748,10 +794,9 @@ class AdapterPool:
                 self._last_used.pop(key, None)
                 self._delivered_conv_seq.pop(key, None)
                 self._invalidate_after_turn.discard(key)
-                to_close.append(session)
-        for session in to_close:
-            with contextlib.suppress(Exception):
-                await session.close()
+                to_close.append((key, session))
+            session = None  # drop lingering loop ref before the driver's weakref proof
+        await self._retire_closed_sessions(to_close)
         return marked
 
     async def close_sessions_for_agent(self, agent_id: str) -> None:
@@ -763,16 +808,15 @@ class AdapterPool:
         """
         async with self._lock:
             to_close = [(k, v) for k, v in self._sessions.items() if k[0] == agent_id]
-            for k, _ in to_close:
+            keys = [k for k, _ in to_close]
+            for k in keys:
                 self._sessions.pop(k, None)
                 self._last_used.pop(k, None)
                 self._delivered_conv_seq.pop(k, None)
                 self._invalidate_after_turn.discard(k)
-        for _, s in to_close:
-            with contextlib.suppress(Exception):
-                await s.close()
-        for key, _ in to_close:
+        for key in keys:
             await self._set_binding_state(key, "invalidated")
+        await self._retire_closed_sessions(to_close, forced=True)
         from polynoia.storage import repo as storage_repo
         from polynoia.storage.db import SessionLocal
 
@@ -788,16 +832,15 @@ class AdapterPool:
         """
         async with self._lock:
             to_close = [(k, v) for k, v in self._sessions.items() if k[1] == conv_id]
-            for k, _ in to_close:
+            keys = [k for k, _ in to_close]
+            for k in keys:
                 self._sessions.pop(k, None)
                 self._last_used.pop(k, None)
                 self._delivered_conv_seq.pop(k, None)
                 self._invalidate_after_turn.discard(k)
-        for _, s in to_close:
-            with contextlib.suppress(Exception):
-                await s.close()
-        for key, _ in to_close:
+        for key in keys:
             await self._set_binding_state(key, "invalidated")
+        await self._retire_closed_sessions(to_close, forced=True)
         from polynoia.storage import repo as storage_repo
         from polynoia.storage.db import SessionLocal
 
@@ -812,14 +855,12 @@ class AdapterPool:
                 await self._reaper_task
             self._reaper_task = None
         async with self._lock:
-            sessions = list(self._sessions.values())
+            items = list(self._sessions.items())
             self._sessions.clear()
             self._last_used.clear()
             self._delivered_conv_seq.clear()
             self._invalidate_after_turn.clear()
-        for s in sessions:
-            with contextlib.suppress(Exception):
-                await s.close()
+        await self._retire_closed_sessions(items, forced=True)
         # Logical invalidation is the conservative default for rewind/system
         # reset callers. Graceful shutdown uses ``suspend_all`` below.
         from polynoia.storage.db import SessionLocal
@@ -845,14 +886,14 @@ class AdapterPool:
             self._last_used.clear()
             self._delivered_conv_seq.clear()
             self._invalidate_after_turn.clear()
-        for key, session in items:
+        states = [
+            (key, "invalidated" if bool(getattr(sess, "is_busy", False)) else "detached")
+            for key, sess in items
+        ]
+        for key, state in states:
             with contextlib.suppress(Exception):
-                await self._set_binding_state(
-                    key,
-                    "invalidated" if bool(getattr(session, "is_busy", False)) else "detached",
-                )
-            with contextlib.suppress(Exception):
-                await session.close()
+                await self._set_binding_state(key, state)
+        await self._retire_closed_sessions(items)
 
 
 # ─────────── singleton bootstrap ───────────

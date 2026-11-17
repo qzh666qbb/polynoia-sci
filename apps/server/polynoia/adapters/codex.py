@@ -538,6 +538,18 @@ class CodexSession:
 
         return self._lock.locked()
 
+    def retirement_resources(self) -> tuple[tuple[str, str, object], ...]:
+        """Live OS resources for provable retirement (LingFrame P1-1), captured
+        before close(): the long-lived app-server child and the exec per-turn child.
+        close() only terminate()s them without reaping, so the recycler polls their
+        exit codes after a bounded wait rather than trusting that close returned."""
+        out: list[tuple[str, str, object]] = []
+        if self._as_proc is not None:
+            out.append(("subprocess", "codex.app_server", self._as_proc))
+        if self._running_proc is not None:
+            out.append(("subprocess", "codex.exec", self._running_proc))
+        return tuple(out)
+
     def _maybe_prepend_system(self, prompt: str) -> str:
         if self._first_turn and self._system_prompt:
             return f"[SYSTEM]\n{self._system_prompt}\n\n[USER]\n{prompt}"

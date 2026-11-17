@@ -511,6 +511,48 @@ def _seed_registry() -> None:
             ordering_key="aggregate_id",
             allowed_consumers=("RuntimeCoordinator", "ProjectionService", "UI"),
         ),
+        # LingFrame P1-1: provable resource retirement. The terminal fact is
+        # DELAYED until the resource manifest is all-RECLAIMED (subprocess exit
+        # code observed / task done / handle closed / weakref collected / path
+        # absent) — never emitted just because close() returned. Observe-only.
+        EventSpec(
+            event_type="runtime.resource_retired",
+            owner=Owner.RUNTIME,
+            schema_version=1,
+            payload_schema={
+                "resource_id": "str",
+                "retired": "bool",
+                "drain_ok": "bool",
+                "forced": "bool",
+                "reason": "str",
+                "checks": "list",
+            },
+            sensitivity=Sensitivity.INTERNAL,
+            retention=Retention.AUDIT,
+            ordering_key="aggregate_id",
+            allowed_consumers=("RuntimeCoordinator", "ProjectionService", "UI"),
+        ),
+        # LingFrame P1-1: the LeakDetectionEvent analog. Emitted INSTEAD of the
+        # retired fact when reclamation is not proven; carries the diagnostic
+        # checklist + type-level reference chain + optional tracemalloc summary.
+        EventSpec(
+            event_type="runtime.resource_leak_detected",
+            owner=Owner.RUNTIME,
+            schema_version=1,
+            payload_schema={
+                "resource_id": "str",
+                "retired": "bool",
+                "reason": "str",
+                "leaks": "list",
+                "unknowns": "list",
+                "referrers": "dict",
+                "tracemalloc": "dict",
+            },
+            sensitivity=Sensitivity.INTERNAL,
+            retention=Retention.AUDIT,
+            ordering_key="aggregate_id",
+            allowed_consumers=("RuntimeCoordinator", "ProjectionService", "UI"),
+        ),
         # ── U3 Wait / Checkpoint / Lease / Effect / Recovery (§12-14, §30 U3) ──
         EventSpec(
             event_type="runtime.wait_created",

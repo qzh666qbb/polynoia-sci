@@ -526,7 +526,10 @@ async def install_skill_endpoint(body: dict):
 async def delete_skill_endpoint(name: str):
     from polynoia import skills as _skills
 
-    return {"ok": _skills.remove_skill(name)}
+    # LingFrame P1-1: two-phase provable retirement. ``ok`` is now evidence-gated
+    # (drained + folder proven gone), not merely "rmtree returned".
+    verdict = await _skills.retire_skill(name)
+    return {"ok": verdict["retired"], "retirement": verdict}
 
 
 @router.post("/api/contacts")

@@ -77,7 +77,9 @@ def _safe_name(name: str) -> str:
     n = (name or "").strip().strip("/").split("/")[-1]
     n = n[:-4] if n.endswith(".git") else n
     n = re.sub(r"[^A-Za-z0-9._-]+", "-", n).strip("-")
-    return n if n and _NAME_RE.match(n) else ""
+    # Reject dot-only components: skills_dir/".." would resolve to the PARENT and
+    # remove_skill's rmtree would delete outside the skills root (mirrors _safe_version).
+    return n if n and n not in (".", "..") and _NAME_RE.match(n) else ""
 
 
 def _parse_skill_md(folder: Path) -> dict:
@@ -644,3 +646,117 @@ def remove_skill_version(name: str, version: str) -> bool:
         index.pop(sv, None)
         _write_version_index(base, index)
     return True
+
+
+# ── Provable two-phase retirement (LingFrame P1-1) ─────────────────────
+#
+# remove_skill / remove_skill_version above are the file-deletion PRIMITIVES.
+# These async orchestrators add the two phases the doc requires: (1) stop
+# admission + drain in-flight references via the P0-1 router, (2) delete then
+# PROVE the folder is gone before announcing retirement. The retired signal is
+# evidence-gated (probe_path_absent), never "rmtree returned". On an unforced
+# drain failure the files are left intact — we never delete out from under a
+# live session. Skill retirement is global (not conv-scoped), so its durable
+# audit fact uses conv_id="" (the ledger keys conv_id as a plain string, no FK).
+
+
+async def retire_skill_version(
+    name: str,
+    version: str,
+    *,
+    timeout: float = 5.0,
+    force_on_timeout: bool = True,
+    conv_id: str = "",
+    emit_event: bool = True,
+) -> dict:
+    """Drain → delete → prove ONE version snapshot retired. Returns the verdict
+    dict (``retired`` is True only on an all-pass manifest)."""
+    from polynoia.runtime import retirement
+    from polynoia.skill_routing import SKILL_ROUTER
+
+    safe = _safe_name(name)
+    sv = _safe_version(version)
+    resource_id = f"skill:{safe}:{sv}"
+    if not safe or not sv:
+        return retirement.RetirementVerdict(
+            resource_id, False, False, (), "invalid_id"
+        ).to_dict()
+    drain = await SKILL_ROUTER.retire(
+        safe, sv, timeout=timeout, force_on_timeout=force_on_timeout
+    )
+    if not drain.retired:
+        verdict = retirement.verify_retirement(resource_id, drain_ok=False, checks=())
+    else:
+        base = find_skill_dir(safe)
+        if base is None:
+            check = retirement.ResourceCheck(
+                retirement.ResourceKind.PATH,
+                resource_id,
+                retirement.ResourceOutcome.RECLAIMED,
+                "not installed",
+            )
+        else:
+            dest = base / VERSIONS_DIRNAME / sv
+            remove_skill_version(safe, sv)
+            check = retirement.probe_path_absent(dest, resource_id)
+        verdict = retirement.verify_retirement(
+            resource_id, drain_ok=True, checks=[check], forced=drain.forced
+        )
+    if emit_event:
+        await retirement.record_retirement_event(
+            verdict,
+            aggregate_type="skill",
+            aggregate_id=safe,
+            conv_id=conv_id,
+            idempotency_suffix=f"{sv}:{uuid.uuid4().hex[:16]}",
+        )
+    return verdict.to_dict()
+
+
+async def retire_skill(
+    name: str,
+    *,
+    timeout: float = 5.0,
+    force_on_timeout: bool = True,
+    conv_id: str = "",
+    emit_event: bool = True,
+) -> dict:
+    """Drain every routed version → delete the whole skill folder → prove it gone.
+    The live folder has no router entry; only published versions carry in-flight
+    references, so an unrouted skill drains trivially and deletes as before."""
+    from polynoia.runtime import retirement
+    from polynoia.skill_routing import SKILL_ROUTER
+
+    safe = _safe_name(name)
+    resource_id = f"skill:{safe}"
+    if not safe:
+        return retirement.RetirementVerdict(
+            resource_id, False, False, (), "invalid_id"
+        ).to_dict()
+    drain_ok = True
+    forced = False
+    if SKILL_ROUTER.has_routing(safe):
+        for v in skill_versions(safe):
+            res = await SKILL_ROUTER.retire(
+                safe, v["version"], timeout=timeout, force_on_timeout=force_on_timeout
+            )
+            drain_ok = drain_ok and res.retired
+            forced = forced or res.forced
+    if not drain_ok and not force_on_timeout:
+        verdict = retirement.verify_retirement(resource_id, drain_ok=False, checks=())
+    else:
+        dest = settings.skills_dir / safe
+        remove_skill(safe)
+        check = retirement.probe_path_absent(dest, resource_id)
+        verdict = retirement.verify_retirement(
+            resource_id, drain_ok=drain_ok, checks=[check], forced=forced
+        )
+    if emit_event:
+        await retirement.record_retirement_event(
+            verdict,
+            aggregate_type="skill",
+            aggregate_id=safe,
+            conv_id=conv_id,
+            idempotency_suffix=uuid.uuid4().hex[:16],
+        )
+    return verdict.to_dict()
