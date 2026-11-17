@@ -296,6 +296,35 @@ async def test_waterfall_endpoint_level_param_narrows(fresh_db, client) -> None:
     assert view["stats"]["declared_count"] == 0
 
 
+async def test_waterfall_level_switch_does_not_accumulate_frames(fresh_db, client) -> None:
+    """Regression: each projection level has its own frame_hash, so re-projecting at
+    a narrower level APPENDS frames to the ledger. The waterfall must scope to ONE
+    projection — requesting status after governed_detail must not double the spans,
+    and the reported level must follow the request, not stay pinned to the first."""
+    rid, _, _ = await _run()
+    detail = (await client.get(f"/api/mediation/runs/{rid}/waterfall")).json()
+    assert detail["projection_level"] == LEVEL_GOVERNED_DETAIL
+    assert detail["stats"]["span_count"] == 4
+
+    status = (await client.get(f"/api/mediation/runs/{rid}/waterfall?level=status")).json()
+    assert status["projection_level"] == LEVEL_STATUS
+    assert status["stats"]["span_count"] == 4  # not 8 — never the union of both levels
+    assert all(s["label"] == "" for s in status["spans"])
+    assert status["stats"]["declared_count"] == 0
+
+    again = (await client.get(f"/api/mediation/runs/{rid}/waterfall")).json()
+    assert again["projection_level"] == LEVEL_GOVERNED_DETAIL
+    assert again["stats"]["span_count"] == 4
+    assert any(s["label"] for s in again["spans"])
+
+    # The ledger really did accumulate both levels (5 + 5 frames); the read scopes.
+    assert len(await PROJECTOR.list_frames(rid)) == 10
+
+    conv_status = (await client.get("/api/conversations/c1/trace-view?level=status")).json()
+    assert conv_status["projection_level"] == LEVEL_STATUS
+    assert conv_status["stats"]["span_count"] == 4
+
+
 async def test_waterfall_endpoint_never_leaks_facts_or_refs(fresh_db, client) -> None:
     rid, _, _ = await _run()
     view = (await client.get(f"/api/mediation/runs/{rid}/waterfall?level=summary")).json()

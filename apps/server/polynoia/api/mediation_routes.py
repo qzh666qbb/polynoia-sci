@@ -38,7 +38,7 @@ from polynoia.mediation.intervention import (
     intervention_summary,
 )
 from polynoia.mediation.observe import OBSERVE
-from polynoia.mediation.projector import LEVEL_GOVERNED_DETAIL, PROJECTOR
+from polynoia.mediation.projector import LEVEL_GOVERNED_DETAIL, PROJECTOR, ProjectionResult
 from polynoia.mediation.session import SESSIONS
 from polynoia.runtime.coordinator import COORDINATOR
 from polynoia.settings import settings
@@ -101,17 +101,18 @@ async def get_run_mediation_overview(run_id: str):
 
 async def _ensure_trace_projection(
     conv_id: str, run_id: str, *, level: str | None, branch_id: str | None
-) -> bool:
+) -> ProjectionResult | None:
     """Read-or-create an authorized projection for the local human (P0-1).
 
     Mirrors the shadow orchestrator: open the idempotent assist session, then
     project the Run with the local single-user owner role. POLICY decides the
     ceiling; ``level`` only requests a narrower view (monotonic narrowing). Returns
-    False when mediation is disabled or the Run is unknown — never fabricates data.
+    the ProjectionResult whose ``frame_ids`` window scopes the waterfall read, or
+    None when mediation is disabled or the Run is unknown — never fabricates data.
     """
     run = await COORDINATOR.get_run(run_id)
     if run is None:
-        return False
+        return None
     sess = await SESSIONS.open(
         conv_id=conv_id,
         root_run_lineage_id=run.root_run_id or run_id,
@@ -119,8 +120,8 @@ async def _ensure_trace_projection(
         mode="assist",
     )
     if sess is None:
-        return False
-    await PROJECTOR.project_run(
+        return None
+    return await PROJECTOR.project_run(
         sess.id,
         run_id,
         branch_id=branch_id,
@@ -134,7 +135,6 @@ async def _ensure_trace_projection(
         ],
         requested_level=level or LEVEL_GOVERNED_DETAIL,
     )
-    return True
 
 
 @router.get("/api/mediation/runs/{run_id}/waterfall")
@@ -153,10 +153,10 @@ async def get_run_waterfall(
     run = await COORDINATOR.get_run(run_id)
     if run is None:
         raise HTTPException(404, "run not found")
-    ok = await _ensure_trace_projection(
+    result = await _ensure_trace_projection(
         run.conv_id, run_id, level=level, branch_id=branch_id
     )
-    if not ok:
+    if result is None:
         return {
             "run_id": run_id,
             "conv_id": run.conv_id,
@@ -166,7 +166,9 @@ async def get_run_waterfall(
             "lanes": [],
             "stats": {"frame_count": 0, "span_count": 0},
         }
-    return await inspector.get_trace_view(run_id, branch_id=branch_id, through_seq=through_seq)
+    return await inspector.get_trace_view(
+        run_id, frame_ids=result.frame_ids, branch_id=branch_id, through_seq=through_seq
+    )
 
 
 @router.get("/api/conversations/{conv_id}/trace-view")
@@ -192,10 +194,10 @@ async def get_conversation_trace_view(
     if not runs:
         return base
     run_id = runs[-1].id  # list_runs is ordered by created_at ascending
-    ok = await _ensure_trace_projection(conv_id, run_id, level=level, branch_id=branch_id)
-    if not ok:
+    result = await _ensure_trace_projection(conv_id, run_id, level=level, branch_id=branch_id)
+    if result is None:
         return {**base, "run_id": run_id}
-    return await inspector.get_trace_view(run_id, branch_id=branch_id)
+    return await inspector.get_trace_view(run_id, frame_ids=result.frame_ids, branch_id=branch_id)
 
 
 # ── U6 writes: mediator-session lifecycle + mute (§20.4, §21.6, §30 U6) ──

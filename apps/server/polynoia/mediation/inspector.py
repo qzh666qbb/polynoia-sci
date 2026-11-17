@@ -143,7 +143,11 @@ async def get_trace(
 
 
 async def get_trace_view(
-    run_id: str, *, branch_id: str | None = None, through_seq: int | None = None
+    run_id: str,
+    *,
+    frame_ids: list[str] | None = None,
+    branch_id: str | None = None,
+    through_seq: int | None = None,
 ) -> dict[str, Any]:
     """Execution-level waterfall + causal DAG over the GOVERNED frames (P0-1).
 
@@ -153,8 +157,18 @@ async def get_trace_view(
     visible field — at ``status`` level labels/refs are stripped, so no causal edge
     resolves and nothing governed leaks. Does NOT trigger projection; the route
     ensures an authorized projection first (§4.2 事实与展示分离).
+
+    A projection's window (``frame_ids``) is the coherent view. Re-projecting reuses
+    earlier frames by hash, so one level's frames can span several projection rows
+    while the raw ledger holds every level ever projected. Scope to the window the
+    route just ensured — never the union — so lifecycle pairs stay intact and no
+    other level leaks in. With no window (a direct read of a single-projection Run)
+    the ledger is already that one projection.
     """
     frames = await PROJECTOR.list_frames(run_id, branch_id=branch_id, through_seq=through_seq)
+    if frame_ids is not None:
+        window = set(frame_ids)
+        frames = [f for f in frames if f.get("id") in window]
     causation = await ADAPTER.causation_map(run_id)
     return build_trace_view(frames, causation=causation)
 
