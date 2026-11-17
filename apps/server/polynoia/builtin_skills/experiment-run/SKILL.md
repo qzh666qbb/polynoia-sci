@@ -81,6 +81,16 @@ params（配置） | seed | metrics（指标结果，契约全指标） | parent
 
 **算子之间不自动连跳**：每轮结束回到 G8，人决定下一步。`need_continue` 只用于人批准的一个批次内部（如"把这 3 个消融跑完"），批次结束即停、回到人。
 
+## 参数扫描执行（sweep）
+
+跑 experiment-design 冻结的扫描计划（`analysis/sweep-plan-<name>.json`，由 `plan_sweep` 产）。跨会话重入从该文件 + 台账重建，不依赖会话记忆。
+
+- **逐 cell 执行 + 落账**：每个 cell 是一次运行——`params=cell.params`、`metrics=`契约全指标、`seed`，调 `record_run(source=experiment)` 落账（run_id 项目内唯一，建议含 cell 序号或 cell_key 短码）。**失败 cell 同样 `record_run(status=failed, error=…)`**，不许选择性丢弃；记录永不 gate 实验。
+- **确定性计算优先**：能用宿主确定性计算（训练/评测脚本、scipy/numpy）跑的 cell 就走 `bash`/`run_background`，每 cell 一个 worktree commit（message 含 run_id）。
+- **断点续跑（cell key）**：重入时把台账里已落账 run 对应的 cell key 收集为 `done_keys`，调 `plan_sweep(…, done_keys=[…])` 拿 `resume.pending` 子集，**只跑 pending**，已跑的不重复。cell_key 是 params 内容哈希，同配置同 seed 必同 key。
+- **LLM 逐格扫描的预算门禁**：若每 cell 需一次 agent 运行（成本高），派发前先 `get_budget` 查上限；预算由协调者按 G6 用 `set_budget` 冻结（`run_cap`/`token_cap`/`wall_clock_cap_s`）。平台逐 turn 计量，**耗尽即强制收敛**：停止派发、`ask_user` 问人停止/追加，不自动扩预算。无预算的 LLM 扫描不许启动。
+- **聚合与对比（诚实）**：跑完用 `sweep_surface(cells, x_axis, metric[, y_axis])` 产 `analysis/sweep-surface-<name>.json`——**已采样组合的均值折线/热力，非拟合曲面**，未采样组合不插值、非数值指标跳过（n_skipped 如实报）。两个 run 的差异用 `diff_runs(a, b)`——**键集结构差异非统计显著性**，数值变了≠效果成立，收敛判定仍走 G11 由人裁决。
+
 ## 五个直觉关卡（ask_user 问题卡，无超时）
 
 卡片结构：背景一句话 + 选项（各附证据：run_id/日志路径）+ 自由输入框（"你的判断"）。直觉类关卡**只备选项与证据，不预设推荐答案，不代判**。每次裁决 `remember(kind=decision)` 留痕（关卡 ID + 人的选择 + 理由）。

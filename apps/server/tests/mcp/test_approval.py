@@ -33,6 +33,9 @@ from polynoia.sandbox import Sandbox
     ("manual", "check_figure", {"figure_path": "analysis/fig1.pdf"}, False),
     ("auto", "check_figure", {"figure_path": ".ssh/fig.png"}, True),
     ("auto", "check_figure", {"sidecar_path": "creds/key.pem"}, True),
+    ("manual", "plan_sweep", {"method": "grid", "axes": [{"name": "lr", "values": [0.1, 0.2]}]}, False),
+    ("manual", "diff_runs", {"a": {"params": {}}, "b": {"params": {}}}, False),
+    ("manual", "sweep_surface", {"cells": [], "x_axis": "x", "metric": "m"}, False),
     ("full_access", "write", {"path": ".env"}, False),
     ("full_access", "bash", {"command": "python analysis.py"}, False),
 ])

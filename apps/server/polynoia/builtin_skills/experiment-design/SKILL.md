@@ -29,6 +29,24 @@ description: 实验方案设计 SOP：主张转假设、基线选定、数据泄
 - 条目带 `download.sha256` 时，下载后用 `search_benchmarks(id=…, verify_path=…)` 校验完整性，不通过不启用。
 - 目录可扩展：往 `~/.polynoia/bench_catalog/` 放 YAML 即自动收录（一个文件一个任务，`name` 必填，`id` 缺省取文件名；`<stem>.zh.yaml` 为中文全量替换版）。
 
+## 参数扫描设计（plan_sweep）
+
+步 5 消融矩阵是「模块×开关」的离散对照；当要探索**连续或多值超参**（学习率、正则强度、温度、配比…）时，用 `plan_sweep`（只读，**只生成参数组合不执行**）产一份扫描计划，并入冻结 plan。三种方法：
+
+- **grid**：`axes=[{name, values:[…]}]`，全笛卡尔积。适合少量离散取值；组合数 = 各轴取值数之积。
+- **list**：`cells=[{param: value, …}]`，显式列出每个组合。适合不规则/手工挑选的配置。
+- **lhs**：`axes=[{name, low, high}]` + `n`（采样数）+ `seed`（默认 0，可复现），分层拉丁超立方——每轴每层恰一个样本、跨轴随机配对。**诚实**：这是分层随机抽样，不是 space-filling/maximin 优化设计；高维覆盖均匀性不保证。
+
+规则与边界：
+
+- **混合规格拒绝**：grid 只认 axes、list 只认 cells、lhs 只认 axes+n，混传报错不 coerced；组合数超 `MAX_CELLS=10000` 显式报错（EOVERFLOW），**绝不静默截断**。
+- **确定性计算扫描优先**：每 cell 由宿主确定性计算（scipy/numpy/训练脚本）跑，成本低、可复现。**LLM 逐格扫描每 cell 一次 agent 运行，成本高**——设计阶段就必须按 G6 估预算：先 `get_budget` 查当前上限，扫描计划里写明 cell 数 × 每 cell 预计 turn/token/时长，交 G6 审批后由协调者 `set_budget` 冻结 `run_cap`/`token_cap`/`wall_clock_cap_s`，耗尽即强制收敛回到人，不自动扩。
+- **断点续跑**：每个 cell 带 `cell_key`（params 的内容哈希）。重入时把台账里已落账的 cell key 作 `done_keys` 传入，`plan_sweep` 返回 pending 子集，已跑的不重复跑。
+- **响应面诚实**：执行后用 `sweep_surface` 聚合（1 轴均值折线 / 2 轴均值热力），它是**已采样组合的均值，非拟合曲面**——未采样组合不插值/不外推，非数值指标跳过。设计阶段在 plan 里写明「响应面只描述已跑点，不做曲面拟合声明」。
+- **A/B 对比**：两个 run 的差异用 `diff_runs`（键集并集排序，same/changed/added/removed + 数值差），**是结构差异非统计显著性**，plan 里不把「数值变了」当「效果成立」。
+
+**产物**：`analysis/sweep-plan-<name>.json`（机器读，plan_sweep 落盘）+ plan.md 扫描节（方法/轴/取值或范围/n/seed/预算估计/续跑策略）。执行全部走 **experiment-run**（逐 cell 跑 + `record_run(source=experiment)` 落账）；本技能只设计不执行。
+
 ## 关卡卡片规范（ask_user，≤4 问）
 
 - **G5 指标冻结（直觉类）**：背景一句话 + 候选指标选项，每个选项附利弊（敏感度、可操纵性、与主张的距离）+ 自由输入框。**不预设推荐答案**——"对这个主张什么数字真正有说服力"是人的判断。冻结后任何变更走 `remember(kind=decision)` 并说明原因；事后换指标直到显著 = p-hacking。冻结的指标就是 experiment-run 里 `metric_contract.json` 的来源：基线确认后按此口径落盘契约，之后每个 run 按契约校验全量指标。

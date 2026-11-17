@@ -2671,6 +2671,172 @@ class _CheckFigureTool(_ToolBase):
         return artifact
 
 
+class _PlanSweepTool(_ToolBase):
+    name = "plan_sweep"
+    is_concurrent_safe = True  # read-only planning; generates param combos, never executes
+    description = (
+        "Expand a parameter-sweep PLAN into keyed cells (read-only; this DESIGNS a "
+        "sweep, it does not run one). method=grid: axes=[{name,values}] full cartesian "
+        "product. method=list: cells=[{param:value}] explicit combinations. method=lhs: "
+        "axes=[{name,low,high}] + n + optional seed (default 0) — seeded stratified "
+        "latin-hypercube, exactly one sample per stratum per axis with a random "
+        "cross-axis pairing (NOT a space-filling/maximin optimized design). Each cell "
+        "carries a cell_key (content hash of its params) so a sweep can RESUME: pass "
+        "done_keys (cell keys already recorded in the ledger) to get the pending subset. "
+        "Mixing specs (grid+cells, list+axes, lhs+cells) is rejected; exceeding 10000 "
+        "cells is an explicit error, never a silent truncation. HONEST: an LLM-per-cell "
+        "sweep costs one run per cell — check get_budget and freeze caps (G6) BEFORE "
+        "dispatching an LLM sweep; prefer deterministic host compute. Save the artifact "
+        "as analysis/sweep-plan-<name>.json; experiment-run executes each cell and "
+        "record_run(source=experiment) binds it to the lineage ledger."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "method": {
+                "type": "string",
+                "enum": ["grid", "list", "lhs"],
+                "description": "Expansion method (default grid).",
+            },
+            "axes": {
+                "type": "array",
+                "description": "grid: [{name, values:[...]}]. lhs: [{name, low, high}] numeric ranges (low < high).",
+            },
+            "cells": {
+                "type": "array",
+                "description": "list method only: explicit param objects [{param: value}, ...].",
+            },
+            "n": {
+                "type": "integer",
+                "description": "lhs only: number of samples (positive integer).",
+            },
+            "seed": {
+                "type": "integer",
+                "description": "lhs only: RNG seed for reproducible sampling (default 0).",
+            },
+            "done_keys": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Cell keys already done (from the ledger) — the plan returns the pending subset for breakpoint resume.",
+            },
+        },
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research import sweep as sw
+
+        plan_spec = {k: args[k] for k in ("method", "axes", "cells", "n", "seed") if k in args}
+        res = sw.expand_plan(plan_spec)
+        if res.is_err:
+            return {"kind": "error", "error": res.error.message}
+        plan = res.unwrap()
+        done_raw = args.get("done_keys")
+        done_keys: list[str] = []
+        if done_raw is not None:
+            if not isinstance(done_raw, list) or any(not isinstance(k, str) for k in done_raw):
+                return {"kind": "error", "error": "done_keys must be a list of cell-key strings"}
+            done_keys = done_raw
+        pending = sw.resume_cells(plan.cells, done_keys)
+        artifact: dict[str, Any] = {"kind": "sweep_plan", **plan.to_dict()}
+        artifact["resume"] = {
+            "n_done": len(plan.cells) - len(pending),
+            "n_pending": len(pending),
+            "pending": [c.to_dict() for c in pending],
+        }
+        return artifact
+
+
+class _DiffRunsTool(_ToolBase):
+    name = "diff_runs"
+    is_concurrent_safe = True  # read-only structural comparison of two run surfaces
+    description = (
+        "Structural A/B diff of two runs' params + metrics (read-only). Pass a and b "
+        "as run objects (e.g. from the lineage ledger, or just {params:{...}, "
+        "metrics:{...}}). Returns the key-set UNION sorted per section, each entry "
+        "tagged same / changed / added (only in b) / removed (only in a), with a "
+        "numeric delta (b-a) ONLY when both sides are finite numbers. HONEST: this is "
+        "a STRUCTURAL comparison, not a statistical-significance test — a changed "
+        "number is not evidence of a real effect. Use it to see WHAT differs between "
+        "two recorded runs before deciding whether the difference matters."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "a": {
+                "type": "object",
+                "description": "Reference run: {params:{...}, metrics:{...}} (extra run fields are ignored).",
+            },
+            "b": {
+                "type": "object",
+                "description": "Comparison run: {params:{...}, metrics:{...}}.",
+            },
+        },
+        "required": ["a", "b"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research import sweep as sw
+
+        a, b = args.get("a"), args.get("b")
+        if not isinstance(a, dict) or not isinstance(b, dict):
+            return {"kind": "error", "error": "a and b must both be run objects"}
+        return {"kind": "run_diff", **sw.diff_runs(a, b).to_dict()}
+
+
+class _SweepSurfaceTool(_ToolBase):
+    name = "sweep_surface"
+    is_concurrent_safe = True  # read-only mean aggregation over recorded cells
+    description = (
+        "Aggregate recorded sweep cells into a response surface (read-only). cells = "
+        "[{params:{...}, metrics:{...}}]; x_axis (required) and optional y_axis name "
+        "param keys; metric names a metric key. 1-axis → a mean line [{x, mean, n, "
+        "min, max}]; 2-axis → a mean heat grid [{x, y, mean, n, min, max}]. A cell is "
+        "used ONLY when its axis param(s) are present AND its metric is a finite "
+        "number; otherwise it is skipped (n_skipped), never coerced. HONEST: this is "
+        "the MEAN of recorded values per sampled combination — NOT a fitted / "
+        "interpolated / extrapolated surface. Combinations never sampled stay absent. "
+        "Save the artifact as analysis/sweep-surface-<name>.json for the Runs view."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "cells": {
+                "type": "array",
+                "description": "Recorded cells: [{params:{...}, metrics:{...}}, ...].",
+            },
+            "x_axis": {
+                "type": "string",
+                "description": "Param key for the x axis.",
+            },
+            "y_axis": {
+                "type": "string",
+                "description": "Optional param key for the y axis (2-axis heat grid).",
+            },
+            "metric": {
+                "type": "string",
+                "description": "Metric key to aggregate (mean per combination).",
+            },
+        },
+        "required": ["cells", "x_axis", "metric"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research import sweep as sw
+
+        cells = args.get("cells")
+        if not isinstance(cells, list):
+            return {"kind": "error", "error": "cells must be a list of {params, metrics} objects"}
+        y_axis = args.get("y_axis")
+        if y_axis is not None and not isinstance(y_axis, str):
+            return {"kind": "error", "error": "y_axis must be a string or omitted"}
+        res = sw.response_surface(
+            cells, x_axis=args.get("x_axis"), metric=args.get("metric"), y_axis=y_axis
+        )
+        if res.is_err:
+            return {"kind": "error", "error": res.error.message}
+        return {"kind": "sweep_surface", **res.unwrap().to_dict()}
+
+
 class _RecordRunTool(_ToolBase):
     name = "record_run"
     # Mutating ledger write — a concurrency barrier (like report/remember), NOT
@@ -4062,6 +4228,9 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _InferSchemaTool,
         _RunEtlTool,
         _CheckFigureTool,
+        _PlanSweepTool,
+        _DiffRunsTool,
+        _SweepSurfaceTool,
         _RecordRunTool,
         _SearchBenchmarksTool,
         _SearchLiteratureTool,
@@ -4100,9 +4269,11 @@ _LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ
 # able to check its submission against the frozen baseline contract (check_metrics),
 # its raw data against declarative quality expectations (check_data_quality),
 # infer its schema + drift vs a baseline (infer_schema), tidy its data through
-# an auditable, code-exporting step chain (run_etl) instead of opaque bash, and
-# precheck a publication figure against venue submission rules (check_figure).
-_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure"}
+# an auditable, code-exporting step chain (run_etl) instead of opaque bash,
+# precheck a publication figure against venue submission rules (check_figure),
+# and design/compare parameter sweeps (plan_sweep / diff_runs / sweep_surface —
+# inline-only planning + structural A/B + mean response surface, never executes).
+_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface"}
 # WRITE the structured experiment ledger (record_run) — everyone who can run an
 # experiment must be able to record it (the lineage source of truth). A mutating
 # barrier, but a benign platform-internal write (like remember/report), so it rides
