@@ -21,6 +21,7 @@ import { LineageView } from "./components/views/LineageView";
 import { LiteratureView } from "./components/views/LiteratureView";
 import { QualityPanel } from "./components/views/QualityPanel";
 import { ReproView } from "./components/views/ReproView";
+import { RunsView } from "./components/views/RunsView";
 import { type ConversationSummary, api } from "./lib/api";
 import { resolveMobileGate } from "./lib/connectionGate";
 import { t } from "./lib/i18n";
@@ -524,6 +525,9 @@ export function App() {
 		}
 		if (view === "lineage") {
 			return <LineageView />;
+		}
+		if (view === "runs") {
+			return <RunsView />;
 		}
 		if (view === "repro") {
 			return <ReproView />;
