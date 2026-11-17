@@ -433,6 +433,39 @@
       "sha256": "sha256:faf378efd82dbf55f632132b967f5e42570939911ad13a1f6e82f23a8f4ac9f3"
     },
     {
+      "name": "generate_repro_script",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "events": {
+            "description": "Execution trace: a list of event objects (same shape diff_traces consumes).",
+            "type": "array"
+          },
+          "max_events": {
+            "description": "Selection cap (default 2000); slowest-first + tail-fill, overflow flagged.",
+            "type": "integer"
+          },
+          "run_id": {
+            "description": "Optional run id — labels the script and shapes the suggested artifact path.",
+            "type": "string"
+          },
+          "script_path": {
+            "description": "Optional artifact path used only to shape the suggested smoke_command.",
+            "type": "string"
+          },
+          "tail_reserve": {
+            "description": "Temporal tail always kept when truncating (default 20).",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:513c17e6508604db155fd0f521a6935e868dd5c78331ccdd54df0e693d786c09"
+    },
+    {
       "name": "get_budget",
       "namespace": "mcp_tool",
       "schema": {
@@ -3755,6 +3788,6 @@
     }
   ],
   "schema": "polynoia.contracts/v1",
-  "sha256": "sha256:d5e52d205695315d56de0e934f9f284a55d4045564d8626ea78a6ce8fbce47d9",
+  "sha256": "sha256:d15805d4eee2df87f10acd18996f55f7ea60822dfa7ce29de69d225eb42b3526",
   "version": 1
 }
