@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import os
 import time
+from pathlib import Path
 
 import pytest
 
 from polynoia.domain.errors import ErrorCode
+from polynoia.mcp.tools import TOOL_REGISTRY, ToolContext
 from polynoia.research import trace_diff as td
 
 
@@ -409,6 +411,66 @@ def test_structural_only_default_drops_value_jitter_end_to_end():
     b = [ev("a", {"latency_ms": 200})]  # sig 1.0 >= SIG_DROP, so reported when off
     assert td.diff_traces(a, b).unwrap().divergences == ()
     assert len(td.diff_traces(a, b, structural_only=False).unwrap().divergences) == 1
+
+
+# ── tool surface (inline-only, read-only) ─────────────────────────────────────
+@pytest.fixture
+async def ctx(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("polynoia.settings.settings.sandbox_root", tmp_path)
+    c = ToolContext(conv_id="conv_test", agent_id="test-agent")
+    await c.ensure_sandbox()
+    yield c
+    await c.sandbox.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_tool_diff_traces_basic(ctx):
+    a = [ev("run.start"), ev("step.mid"), ev("run.end", status="completed")]
+    b = [ev("run.start"), ev("extra.step"), ev("step.mid"), ev("run.end", status="error")]
+    res = await TOOL_REGISTRY["diff_traces"].execute(ctx, {"baseline": a, "candidate": b})
+    assert res["kind"] == "trace_diff"
+    types = {d["change_type"] for d in res["divergences"]}
+    assert "event-inserted" in types and "error-introduced" in types
+    assert res["score"]["severity"] > 0 and td.DIFF_LABEL in res["labels"]
+
+
+@pytest.mark.asyncio
+async def test_tool_diff_traces_structural_only_default(ctx):
+    a = [ev("a", {"latency_ms": 100})]
+    b = [ev("a", {"latency_ms": 200})]
+    default = await TOOL_REGISTRY["diff_traces"].execute(ctx, {"baseline": a, "candidate": b})
+    assert default["divergences"] == [] and default["structural_only"] is True
+    off = await TOOL_REGISTRY["diff_traces"].execute(
+        ctx, {"baseline": a, "candidate": b, "structural_only": False}
+    )
+    assert len(off["divergences"]) == 1 and off["divergences"][0]["change_type"] == "value-jitter"
+
+
+@pytest.mark.asyncio
+async def test_tool_diff_traces_noise_toggle(ctx):
+    a = [ev("llm.retry"), ev("a")]
+    b = [ev("a")]
+    on = await TOOL_REGISTRY["diff_traces"].execute(ctx, {"baseline": a, "candidate": b})
+    off = await TOOL_REGISTRY["diff_traces"].execute(
+        ctx, {"baseline": a, "candidate": b, "regression": False}
+    )
+    assert on["n_masked_a"] == 1 and on["divergences"] == []
+    assert off["n_masked_a"] == 0 and len(off["divergences"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_tool_diff_traces_errors(ctx):
+    assert (await TOOL_REGISTRY["diff_traces"].execute(
+        ctx, {"baseline": "nope", "candidate": []}))["kind"] == "error"
+    assert (await TOOL_REGISTRY["diff_traces"].execute(
+        ctx, {"baseline": ["notdict"], "candidate": []}))["kind"] == "error"
+    assert (await TOOL_REGISTRY["diff_traces"].execute(
+        ctx, {"baseline": [], "candidate": [], "structural_only": "yes"}))["kind"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_tool_diff_traces_concurrent_safe(ctx):
+    assert TOOL_REGISTRY["diff_traces"].is_concurrent_safe is True
 
 
 # ── Self-built benchmark (BENCH_DIFF gated; default CI skips) ─────────────────

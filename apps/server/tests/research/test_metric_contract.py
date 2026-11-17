@@ -111,6 +111,58 @@ def test_non_object_submission_is_rejected() -> None:
     assert verdict["submission_errors"]
 
 
+# ── Optional advisory regression-severity budget (NodeVerdict P0-2) ───────────
+def test_regression_extension_absent_leaves_verdict_unchanged() -> None:
+    assert validate_contract(CONTRACT) == []
+    verdict = validate_submission(CONTRACT, {"accuracy": 0.85, "f1": 0.82})
+    assert verdict["ok"] is True and verdict["regression_advisory"] is None
+
+
+def test_well_formed_regression_extension_accepted() -> None:
+    contract = json.loads(json.dumps(CONTRACT))
+    contract["regression"] = {"max_severity": 0.5, "decision_ref": "G11:dec-09"}
+    assert validate_contract(contract) == []
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_fragment"),
+    [
+        (lambda c: c.update(regression="high"), "regression must be an object"),
+        (lambda c: c.update(regression={"max_severity": 1.5, "decision_ref": "d"}), "max_severity"),
+        (lambda c: c.update(regression={"max_severity": -0.1, "decision_ref": "d"}), "max_severity"),
+        (lambda c: c.update(regression={"max_severity": "x", "decision_ref": "d"}), "max_severity"),
+        (lambda c: c.update(regression={"max_severity": 0.5}), "decision_ref"),
+        (lambda c: c.update(regression={"max_severity": 0.5, "decision_ref": "  "}), "decision_ref"),
+    ],
+)
+def test_regression_extension_shape_errors(mutation, expected_fragment) -> None:
+    contract = json.loads(json.dumps(CONTRACT))
+    mutation(contract)
+    errors = validate_contract(contract)
+    assert errors and any(expected_fragment in e for e in errors)
+
+
+def test_regression_advisory_surfaced_but_never_gates_ok() -> None:
+    contract = json.loads(json.dumps(CONTRACT))
+    contract["regression"] = {"max_severity": 0.5, "decision_ref": "G11:dec-09"}
+    passing = validate_submission(contract, {"accuracy": 0.85, "f1": 0.82})
+    assert passing["ok"] is True
+    adv = passing["regression_advisory"]
+    assert adv["max_severity"] == 0.5 and adv["decision_ref"] == "G11:dec-09"
+    assert "never gates" in adv["note"].lower()
+    # A failing submission stays failing — the advisory budget cannot flip ok either way.
+    failing = validate_submission(contract, {"accuracy": 0.85})
+    assert failing["ok"] is False and failing["missing_metric_ids"] == ["f1"]
+
+
+def test_regression_advisory_none_when_contract_malformed() -> None:
+    contract = json.loads(json.dumps(CONTRACT))
+    contract["regression"] = {"max_severity": 0.5, "decision_ref": "G11:dec-09"}
+    contract["baseline"]["status"] = "draft"  # contract error -> early return, no advisory
+    verdict = validate_submission(contract, {"accuracy": 0.85, "f1": 0.82})
+    assert verdict["ok"] is False and verdict["regression_advisory"] is None
+
+
 @pytest.fixture
 async def ctx(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("polynoia.settings.settings.sandbox_root", tmp_path)
@@ -166,3 +218,20 @@ async def test_check_metrics_tool_error_paths(ctx) -> None:
     )
     assert bad_json["kind"] == "error"
     assert "invalid JSON" in bad_json["error"]
+
+
+@pytest.mark.asyncio
+async def test_check_metrics_surfaces_regression_advisory(ctx) -> None:
+    contract = json.loads(json.dumps(CONTRACT))
+    contract["regression"] = {"max_severity": 0.4, "decision_ref": "G11:dec-11"}
+    (ctx.sandbox.root / "baselines").mkdir()
+    (ctx.sandbox.root / "baselines" / "metric_contract.json").write_text(
+        json.dumps(contract), encoding="utf-8"
+    )
+    res = await TOOL_REGISTRY["check_metrics"].execute(
+        ctx,
+        {"contract_path": "baselines/metric_contract.json", "metrics": {"accuracy": 0.85, "f1": 0.82}},
+    )
+    assert res["kind"] == "metric_check" and res["ok"] is True
+    assert res["regression_advisory"]["max_severity"] == 0.4
+    assert res["regression_advisory"]["decision_ref"] == "G11:dec-11"

@@ -44,6 +44,7 @@ description: 实验方案设计 SOP：主张转假设、基线选定、数据泄
 - **断点续跑**：每个 cell 带 `cell_key`（params 的内容哈希）。重入时把台账里已落账的 cell key 作 `done_keys` 传入，`plan_sweep` 返回 pending 子集，已跑的不重复跑。
 - **响应面诚实**：执行后用 `sweep_surface` 聚合（1 轴均值折线 / 2 轴均值热力），它是**已采样组合的均值，非拟合曲面**——未采样组合不插值/不外推，非数值指标跳过。设计阶段在 plan 里写明「响应面只描述已跑点，不做曲面拟合声明」。
 - **A/B 对比**：两个 run 的差异用 `diff_runs`（键集并集排序，same/changed/added/removed + 数值差），**是结构差异非统计显著性**，plan 里不把「数值变了」当「效果成立」。
+- **事件级差分设计（diff_traces）**：若对照要回答「执行过程哪里分叉」（而非仅结果指标），plan 里写明用 `diff_traces` 比基线/候选的事件序列——**默认只报结构变化**（LLM 值抖动非回归），`ambiguous` 不强行归因，severity 是推断（封顶 0.95）非事实、是 metric_contract 可选建议阈值（`regression.max_severity` + 人类 `decision_ref`）**永不 gate**。设计阶段声明噪声类（LLM 重试/轮询/审批等待）与是否 `structural_only`，不把「severity 超阈」当实验失败的自动判据。
 
 **产物**：`analysis/sweep-plan-<name>.json`（机器读，plan_sweep 落盘）+ plan.md 扫描节（方法/轴/取值或范围/n/seed/预算估计/续跑策略）。执行全部走 **experiment-run**（逐 cell 跑 + `record_run(source=experiment)` 落账）；本技能只设计不执行。
 

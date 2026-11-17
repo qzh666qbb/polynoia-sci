@@ -90,6 +90,7 @@ params（配置） | seed | metrics（指标结果，契约全指标） | parent
 - **断点续跑（cell key）**：重入时把台账里已落账 run 对应的 cell key 收集为 `done_keys`，调 `plan_sweep(…, done_keys=[…])` 拿 `resume.pending` 子集，**只跑 pending**，已跑的不重复。cell_key 是 params 内容哈希，同配置同 seed 必同 key。
 - **LLM 逐格扫描的预算门禁**：若每 cell 需一次 agent 运行（成本高），派发前先 `get_budget` 查上限；预算由协调者按 G6 用 `set_budget` 冻结（`run_cap`/`token_cap`/`wall_clock_cap_s`）。平台逐 turn 计量，**耗尽即强制收敛**：停止派发、`ask_user` 问人停止/追加，不自动扩预算。无预算的 LLM 扫描不许启动。
 - **聚合与对比（诚实）**：跑完用 `sweep_surface(cells, x_axis, metric[, y_axis])` 产 `analysis/sweep-surface-<name>.json`——**已采样组合的均值折线/热力，非拟合曲面**，未采样组合不插值、非数值指标跳过（n_skipped 如实报）。两个 run 的差异用 `diff_runs(a, b)`——**键集结构差异非统计显著性**，数值变了≠效果成立，收敛判定仍走 G11 由人裁决。
+- **事件级差分（diff_traces）**：要回答「候选比基线慢在哪一步、多了哪类调用、错误从哪引入」，用 `diff_traces(baseline, candidate)`（只读：事件序列带限对齐 + 噪声掩码 + 结构分叉 + severity）。**默认只报结构变化**——LLM 值抖动非回归（`structural_only=false` 才报，是人选）；`ambiguous` 就是 ambiguous 不强行归因；blame 置信度是推断封顶 0.95 非事实；similarity 是归一化编辑距离比非统计显著性；带宽溢出尾部转 gap 如实标记（有损非静默）。产 `analysis/trace-diff-<name>.json` 供 Trace 差分面板。severity 阈值是 metric_contract 的可选**建议**字段（`regression.max_severity` + 人类 `decision_ref`），**永不 gate 判定**，是否采纳由人裁决。与 `diff_runs`（指标/参数键集）互补：一个比执行过程，一个比结果面。
 
 ## 五个直觉关卡（ask_user 问题卡，无超时）
 

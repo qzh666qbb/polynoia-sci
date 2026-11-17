@@ -70,6 +70,23 @@ def validate_contract(contract: Any) -> list[str]:
     primary = contract.get("primary_metric")
     if primary is not None and primary not in metrics:
         errors.append(f"primary_metric {primary!r} is not a contract metric id")
+    # Optional, ADVISORY regression-severity budget (NodeVerdict P0-2). Additive:
+    # contracts without it are unaffected. Setting it is a human decision (decision_ref
+    # required); it NEVER gates the metric verdict — severity is an inference, not a fact.
+    regression = contract.get("regression")
+    if regression is not None:
+        if not isinstance(regression, dict):
+            errors.append("regression must be an object: {max_severity: 0..1, decision_ref: ...}")
+        else:
+            max_sev = regression.get("max_severity")
+            if not _is_number(max_sev) or not (0.0 <= max_sev <= 1.0):
+                errors.append("regression.max_severity must be a finite number in [0, 1]")
+            ref = regression.get("decision_ref")
+            if not isinstance(ref, str) or not ref.strip():
+                errors.append(
+                    "regression.decision_ref is required (the human decision that "
+                    "set this advisory severity budget)"
+                )
     return errors
 
 
@@ -98,6 +115,7 @@ def validate_submission(contract: Any, metrics: Any) -> dict[str, Any]:
         "missing_metric_ids": [],
         "non_numeric_metric_ids": [],
         "extra_metric_ids": [],
+        "regression_advisory": None,
     }
     if contract_errors:
         return result
@@ -117,4 +135,15 @@ def validate_submission(contract: Any, metrics: Any) -> dict[str, Any]:
         non_numeric_metric_ids=non_numeric,
         extra_metric_ids=extra,
     )
+    regression = contract.get("regression")
+    if isinstance(regression, dict):
+        result["regression_advisory"] = {
+            "max_severity": regression.get("max_severity"),
+            "decision_ref": regression.get("decision_ref"),
+            "note": (
+                "Advisory severity budget set by a human decision. Compare the observed "
+                "severity from diff_traces against it; this NEVER gates ok — severity "
+                "is a causal inference, not a measured fact."
+            ),
+        }
     return result

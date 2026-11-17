@@ -286,6 +286,36 @@
       "sha256": "sha256:0fa431739290ef9e847cef94c20991fb6f09dd4dea4bbe4d5a2c98d22aed368c"
     },
     {
+      "name": "diff_traces",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "baseline": {
+            "description": "Reference trace: a list of event objects.",
+            "type": "array"
+          },
+          "candidate": {
+            "description": "Comparison trace: a list of event objects.",
+            "type": "array"
+          },
+          "regression": {
+            "description": "Default true: enable the noise pipeline (mask LLM retry/poll/approval wait + idle gaps). false treats every event as signal.",
+            "type": "boolean"
+          },
+          "structural_only": {
+            "description": "Default true: report only structural changes (LLM value jitter is not a regression). false also reports significant value jitter.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "baseline",
+          "candidate"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:6562030fbd1b54e1580fd9e0765d221cbdf0ca968da413676ee9d0c0a28f44f6"
+    },
+    {
       "name": "discuss",
       "namespace": "mcp_tool",
       "schema": {
@@ -3725,6 +3755,6 @@
     }
   ],
   "schema": "polynoia.contracts/v1",
-  "sha256": "sha256:1da4fb5666d0d4cb167ff54910be600bf46dc41af11fbf059be97c379cb734ed",
+  "sha256": "sha256:d5e52d205695315d56de0e934f9f284a55d4045564d8626ea78a6ce8fbce47d9",
   "version": 1
 }

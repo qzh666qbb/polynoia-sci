@@ -2837,6 +2837,75 @@ class _SweepSurfaceTool(_ToolBase):
         return {"kind": "sweep_surface", **res.unwrap().to_dict()}
 
 
+class _DiffTracesTool(_ToolBase):
+    name = "diff_traces"
+    is_concurrent_safe = True  # read-only event-level differential of two traces
+    description = (
+        "Event-level A/B differential of two execution traces (read-only). baseline "
+        "and candidate are event lists; each event is an object with kind/event_type "
+        "(channel), payload/facts (values), occurred_at/t_ms (time), status/error/closed "
+        "(lifecycle), causation_event_id (causal parent). Aligns the sequences (banded "
+        "edit distance; run-specific keys + sub-precision numbers ignored), masks "
+        "configurable agent noise (LLM retry / poll / approval wait / idle gap after a "
+        "closed event), and reports STRUCTURAL divergences (error-introduced / "
+        "stack-change / event-inserted / event-missing / channel-sequence) with a "
+        "severity score and an honest cause/effect/AMBIGUOUS blame classification. "
+        "HONEST: by DEFAULT only structural changes report — LLM value jitter is NOT a "
+        "regression (structural_only=false to include it, a human choice); ambiguous "
+        "stays ambiguous (never forced); blame confidence is an INFERENCE capped at "
+        "0.95, not an observed fact; similarity is a normalized edit-distance ratio, "
+        "NOT statistical significance; a band-budget overflow degrades the tail to "
+        "gaps and is flagged (named lossy, never silent). Complements diff_runs (run "
+        "params/metrics key-sets) — this compares the execution EVENT sequence. "
+        "severity is advisory: a baseline may declare a human-approved "
+        "metric_contract.regression.max_severity budget, but it never gates a verdict. "
+        "Save the artifact as analysis/trace-diff-<name>.json for the Trace diff panel."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "baseline": {
+                "type": "array",
+                "description": "Reference trace: a list of event objects.",
+            },
+            "candidate": {
+                "type": "array",
+                "description": "Comparison trace: a list of event objects.",
+            },
+            "structural_only": {
+                "type": "boolean",
+                "description": (
+                    "Default true: report only structural changes (LLM value jitter is "
+                    "not a regression). false also reports significant value jitter."
+                ),
+            },
+            "regression": {
+                "type": "boolean",
+                "description": (
+                    "Default true: enable the noise pipeline (mask LLM retry/poll/"
+                    "approval wait + idle gaps). false treats every event as signal."
+                ),
+            },
+        },
+        "required": ["baseline", "candidate"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research import trace_diff as td
+
+        structural_only = args.get("structural_only", True)
+        regression = args.get("regression", True)
+        if not isinstance(structural_only, bool) or not isinstance(regression, bool):
+            return {"kind": "error", "error": "structural_only and regression must be booleans"}
+        res = td.diff_traces(
+            args.get("baseline"), args.get("candidate"),
+            structural_only=structural_only, regression=regression,
+        )
+        if res.is_err:
+            return {"kind": "error", "error": res.error.message}
+        return res.unwrap().to_dict()
+
+
 class _CheckUnitsTool(_ToolBase):
     name = "check_units"
     is_concurrent_safe = True  # read-only dimensional validation / conversion
@@ -4338,6 +4407,7 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _PlanSweepTool,
         _DiffRunsTool,
         _SweepSurfaceTool,
+        _DiffTracesTool,
         _CheckUnitsTool,
         _RecordRunTool,
         _SearchBenchmarksTool,
@@ -4381,9 +4451,11 @@ _LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ
 # precheck a publication figure against venue submission rules (check_figure),
 # design/compare parameter sweeps (plan_sweep / diff_runs / sweep_surface —
 # inline-only planning + structural A/B + mean response surface, never executes),
+# diff two execution traces at the EVENT level (diff_traces — banded align + noise
+# mask + structural divergences + advisory severity, read-only, never executes),
 # and validate units / dimensions + significant figures (check_units — linear
 # dimensional algebra, °C/°F difference-only, never executes).
-_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "check_units"}
+_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "diff_traces", "check_units"}
 # WRITE the structured experiment ledger (record_run) — everyone who can run an
 # experiment must be able to record it (the lineage source of truth). A mutating
 # barrier, but a benign platform-internal write (like remember/report), so it rides
