@@ -2192,6 +2192,75 @@ const STR = {
 	traceUnclosed: { zh: "未闭合", en: "Unclosed" },
 	traceClosed: { zh: "已闭合", en: "Closed" },
 	traceRefresh: { zh: "刷新轨迹", en: "Refresh trace" },
+
+	/* NodeVerdict P0-2: event-level trace diff panel (reuses the P0-1 visual language). */
+	traceDiffMode: { zh: "事件差分", en: "Event diff" },
+	traceDiffArtifacts: { zh: "差分产物", en: "Diff artifacts" },
+	traceDiffSelect: { zh: "选择差分产物…", en: "Select diff artifact…" },
+	traceDiffNoWorkspace: {
+		zh: "先在左侧选择一个项目 · 事件差分按项目台账管理",
+		en: "Select a project on the left · event diffs are scoped per project ledger",
+	},
+	traceDiffEmpty: {
+		zh: "还没有差分产物 · 用 diff_traces 工具生成 analysis/trace-diff-*.json",
+		en: "No diff artifacts yet · generate analysis/trace-diff-*.json via the diff_traces tool",
+	},
+	traceDiffEmptyShort: { zh: "无 analysis/trace-diff-*.json", en: "No analysis/trace-diff-*.json" },
+	traceDiffNoSelection: { zh: "选择一个差分产物查看详情", en: "Select a diff artifact to view" },
+	traceDiffInvalid: { zh: "无效的差分产物", en: "Invalid diff artifact" },
+	traceDiffCountSuffix: { zh: "条分叉", en: "divergences" },
+	traceDiffBaseline: { zh: "基线 A", en: "Baseline A" },
+	traceDiffCandidate: { zh: "候选 B", en: "Candidate B" },
+	traceDiffChange: { zh: "变化类型", en: "Change" },
+	traceDiffSignificance: { zh: "显著性", en: "Significance" },
+	traceDiffAttribution: { zh: "归因", en: "Attribution" },
+	traceDiffRegion: { zh: "区域", en: "Region" },
+	traceDiffSimilarity: { zh: "相似度", en: "Similarity" },
+	traceDiffSeverity: { zh: "回归评分", en: "Severity" },
+	traceDiffRegions: { zh: "分叉区域", en: "Regions" },
+	traceDiffAligned: { zh: "对齐事件", en: "Aligned" },
+	traceDiffMasked: { zh: "噪声掩码", en: "Noise-masked" },
+	traceDiffBand: { zh: "带宽", en: "Band" },
+	traceDiffStructuralOnly: { zh: "仅结构变化", en: "Structural only" },
+	traceDiffValueJitterShown: { zh: "含值抖动", en: "Value jitter shown" },
+	traceDiffOverflow: {
+		zh: "带宽预算溢出 · 尾部转 gap（有损降级，非静默通过）",
+		en: "Band budget overflow · tail turned to gaps (lossy degradation, not a silent pass)",
+	},
+	traceDiffNone: { zh: "（无）", en: "(none)" },
+	traceDiffNoDivergences: {
+		zh: "基线与候选没有结构分叉 · 这是一次干净对比，不是回归",
+		en: "No structural divergence between baseline and candidate · a clean comparison, not a regression",
+	},
+	traceDiffHonest: {
+		zh: "severity 是因果推断评分非测量事实;相似度≠显著性;ambiguous 不强行归因;置信度上限 95% 永不为事实",
+		en: "Severity is a causal-inference score, not a measured fact; similarity ≠ significance; ambiguous is never forced; confidence capped at 95%, never a fact",
+	},
+	traceDiffIndexHint: {
+		zh: "索引指向传入 diff_traces 的事件序列，非投影 span",
+		en: "Indices refer to the event sequences passed to diff_traces, not projected spans",
+	},
+	traceDiffErrorIntroduced: { zh: "引入错误", en: "Error introduced" },
+	traceDiffStackChange: { zh: "调用栈变化", en: "Stack change" },
+	traceDiffEventInserted: { zh: "新增事件", en: "Event inserted" },
+	traceDiffEventMissing: { zh: "缺失事件", en: "Event missing" },
+	traceDiffChannelSequence: { zh: "通道时序变化", en: "Channel sequence" },
+	traceDiffValueJitter: { zh: "值抖动", en: "Value jitter" },
+	traceDiffCause: { zh: "因", en: "Cause" },
+	traceDiffEffect: { zh: "果", en: "Effect" },
+	traceDiffAmbiguous: { zh: "存疑", en: "Ambiguous" },
+	traceDiffCauseHint: {
+		zh: "首个分叉区域被推定为因（推断，非事实）",
+		en: "The first divergent region is inferred as the cause (inference, not fact)",
+	},
+	traceDiffEffectHint: {
+		zh: "与因同通道或错误传播，被推定为果",
+		en: "Same channel as the cause or error propagation — inferred effect",
+	},
+	traceDiffAmbiguousHint: {
+		zh: "无法判定因果，保持存疑，不强行归因",
+		en: "Causality undetermined — left ambiguous, never forced",
+	},
 } as const;
 
 export type TKey = keyof typeof STR;
