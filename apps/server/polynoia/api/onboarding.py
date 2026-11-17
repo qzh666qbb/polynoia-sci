@@ -92,6 +92,7 @@ ADAPTER_CANDIDATES: list[dict[str, Any]] = [
             _windows_dir("LOCALAPPDATA", "opencode", "auth.json"),
         ),
         "login_cmd": "opencode auth login anthropic",
+        "contact_endpoint": True,
         "install_hint": "curl -fsSL https://opencode.ai/install | bash",
         "docs": "https://opencode.ai",
         "tagline": "开源 · 多 provider",

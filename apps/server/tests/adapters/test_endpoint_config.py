@@ -136,3 +136,29 @@ def test_qwen_endpoint_sources_are_not_mixed(monkeypatch):
 
     assert endpoint.api_key == "env-key"
     assert endpoint.api_base_url == "https://env.example/v1"
+
+
+def test_opencoder_supports_contact_endpoint_and_llm_auth_kind() -> None:
+    # Parity: OpenCode advertises a per-contact LLM endpoint like the other
+    # Harnesses, so a contact can be created from a custom API alone.
+    assert credential_state("opencoder")["contact_endpoint"] is True
+    from polynoia.api.agent_templates import ADAPTER_AGENT_TEMPLATES
+
+    assert "llm-endpoint" in ADAPTER_AGENT_TEMPLATES["opencoder"].setup.auth_kinds
+
+
+def test_opencoder_contact_endpoint_overrides_global(monkeypatch) -> None:
+    from polynoia.adapters import endpoint_config
+
+    monkeypatch.setattr(endpoint_config.settings, "opencode_api_key", "global-key")
+    monkeypatch.setattr(
+        endpoint_config.settings, "opencode_api_base_url", "https://global.example/v1"
+    )
+    endpoint = resolve_endpoint(
+        "opencoder",
+        AgentSetup(api_key="contact-key", api_base_url="https://contact.example/v1"),
+    )
+    assert endpoint.as_env("opencoder") == {
+        "POLYNOIA_LLM_API_KEY": "contact-key",
+        "POLYNOIA_LLM_API_BASE_URL": "https://contact.example/v1",
+    }
