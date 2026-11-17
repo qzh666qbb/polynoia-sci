@@ -1024,3 +1024,74 @@ export type AskMediatorResult = {
 	fallback_reason: string | null;
 	already_answered: boolean;
 };
+
+// ── Execution-level trace waterfall + causal DAG (NodeVerdict P0-1) ──
+// Mirrors polynoia/runtime/trace_view.py build_trace_view over GOVERNED frames.
+// The causal DAG is the single source of truth; the waterfall spans are its nodes.
+// duration_ms is null for an unpairable operation (point marker, never a fake 0).
+// A declared edge is a solid fact; a gap_healed edge is dashed/inferred (the recorded
+// parent is missing -> healed to virtual_root_id, which is NEVER a waterfall span).
+export type TraceBand = "fact" | "inferred" | "unknown";
+export type TraceEdgeKind = "declared" | "gap_healed";
+export type TraceProjectionLevel = "status" | "summary" | "governed_detail";
+
+export type TraceSpan = {
+	span_id: string;
+	lane: string;
+	kind: string;
+	phase: string | null;
+	status: string | null;
+	label: string;
+	start_ms: number;
+	duration_ms: number | null;
+	end_ms: number | null;
+	confidence: number;
+	band: TraceBand;
+	closed: boolean;
+	source_event_id: string | null;
+	parent_event_id: string | null;
+	trace_seq: number;
+	occurred_at: string;
+	frame_ids: string[];
+	skew_correction_ms: number;
+};
+
+export type TraceEdge = {
+	from_span_id: string;
+	to_span_id: string;
+	edge_kind: TraceEdgeKind;
+	confidence: number;
+	band: TraceBand;
+	dashed: boolean;
+};
+
+export type TraceLane = { id: string; span_count: number };
+
+export type TraceViewStats = {
+	frame_count: number;
+	span_count: number;
+	declared_count?: number;
+	gap_heal_count?: number;
+	orphan_count?: number;
+	cyclic_count?: number;
+	skew_corrected_count?: number;
+	confidence_counts?: { fact: number; inferred: number; unknown: number };
+};
+
+/** GET /api/conversations/{conv}/trace-view | /api/mediation/runs/{run}/waterfall.
+ * Governance fields are absent on the empty (disabled / no-run) view. */
+export type TraceViewData = {
+	run_id: string | null;
+	conv_id: string | null;
+	projection_level?: TraceProjectionLevel;
+	decision?: string | null;
+	reason_code?: string | null;
+	virtual_root_id?: string;
+	mediation_enabled?: boolean;
+	spans: TraceSpan[];
+	edges: TraceEdge[];
+	lanes: TraceLane[];
+	time_domain?: { start_ms: number; end_ms: number };
+	stats: TraceViewStats;
+	rules_version?: string;
+};

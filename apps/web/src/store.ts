@@ -285,7 +285,7 @@ type Store = {
 	// Active selection
 	activeWorkspaceId: string | null;
 	activeConvId: string | null;
-	view: "inbox" | "marketplace" | "archive" | "chat" | "quality" | "contacts" | "literature" | "lineage" | "runs" | "repro";
+	view: "inbox" | "marketplace" | "archive" | "chat" | "quality" | "contacts" | "literature" | "lineage" | "runs" | "repro" | "trace";
 
 	/** Deep-link target from chat literature-hits cards: open the library
 	 * focused on this paper + PDF page. Consumed and cleared by LiteratureView. */
@@ -379,7 +379,8 @@ type Store = {
 			| "literature"
 			| "lineage"
 			| "runs"
-			| "repro",
+			| "repro"
+			| "trace",
 	) => void;
 	openLiteratureAt: (id: string, page?: number) => void;
 	clearLiteratureFocus: () => void;

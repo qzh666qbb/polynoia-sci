@@ -26,6 +26,8 @@ import type {
 	ScienceOutput,
 	Server,
 	SkillPackage,
+	TraceProjectionLevel,
+	TraceViewData,
 	Workspace,
 } from "./types";
 
@@ -1584,6 +1586,41 @@ export const api = {
 	 * assist session, and aggregates checkpoints/interventions/released answers. */
 	getMediation: (convId: string) =>
 		getJSON<MediationPicture>(`/api/conversations/${convId}/mediation`),
+
+	// ── Execution-level trace waterfall + causal DAG (NodeVerdict P0-1) ──
+	/** The conv's latest Run waterfall: server resolves the Run + idempotently
+	 * ensures an authorized projection. `level` only requests a NARROWER view;
+	 * policy decides the ceiling. Empty view when no Run / mediation disabled. */
+	getConvTraceView: (
+		convId: string,
+		params?: { level?: TraceProjectionLevel; branchId?: string | null },
+	) => {
+		const qs = new URLSearchParams();
+		if (params?.level) qs.set("level", params.level);
+		if (params?.branchId) qs.set("branch_id", params.branchId);
+		const suffix = qs.toString() ? `?${qs.toString()}` : "";
+		return getJSON<TraceViewData>(
+			`/api/conversations/${encodeURIComponent(convId)}/trace-view${suffix}`,
+		);
+	},
+	/** One Run's waterfall + causal DAG over the governed projection (read-or-create). */
+	getRunWaterfall: (
+		runId: string,
+		params?: {
+			level?: TraceProjectionLevel;
+			branchId?: string | null;
+			throughSeq?: number | null;
+		},
+	) => {
+		const qs = new URLSearchParams();
+		if (params?.level) qs.set("level", params.level);
+		if (params?.branchId) qs.set("branch_id", params.branchId);
+		if (params?.throughSeq != null) qs.set("through_seq", String(params.throughSeq));
+		const suffix = qs.toString() ? `?${qs.toString()}` : "";
+		return getJSON<TraceViewData>(
+			`/api/mediation/runs/${encodeURIComponent(runId)}/waterfall${suffix}`,
+		);
+	},
 
 	/** Read-only cost-deviation hint (CogitoAgent P0-3). signal is null when there
 	 * is no deviation or insufficient history. A hint, never a gate. */

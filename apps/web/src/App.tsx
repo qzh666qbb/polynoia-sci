@@ -22,6 +22,7 @@ import { LiteratureView } from "./components/views/LiteratureView";
 import { QualityPanel } from "./components/views/QualityPanel";
 import { ReproView } from "./components/views/ReproView";
 import { RunsView } from "./components/views/RunsView";
+import { TraceView } from "./components/views/TraceView";
 import { type ConversationSummary, api } from "./lib/api";
 import { resolveMobileGate } from "./lib/connectionGate";
 import { t } from "./lib/i18n";
@@ -531,6 +532,9 @@ export function App() {
 		}
 		if (view === "repro") {
 			return <ReproView />;
+		}
+		if (view === "trace") {
+			return <TraceView />;
 		}
 		return (
 			<main className="flex-1 grid place-items-center text-[var(--color-fg-3)]">

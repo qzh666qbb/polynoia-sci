@@ -1,4 +1,5 @@
 import {
+	Activity,
 	Archive,
 	BarChart3,
 	BookOpen,
@@ -698,6 +699,15 @@ export function Sidebar({
 					</button>
 					<button
 						type="button"
+						onClick={() => setView("trace")}
+						title={t("trace", lang)}
+						aria-label={t("trace", lang)}
+						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
+					>
+						<Activity size={15} />
+					</button>
+					<button
+						type="button"
 						onClick={() => setView("repro")}
 						title={t("repro", lang)}
 						aria-label={t("repro", lang)}
@@ -924,6 +934,16 @@ export function Sidebar({
 							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
 						>
 							<FlaskConical size={15} />
+						</button>
+						{/* 执行轨迹 — 治理投影上的瀑布图 + 因果 DAG（事实/推断/未知）。 */}
+						<button
+							type="button"
+							onClick={() => setView("trace")}
+							title={t("trace", lang)}
+							aria-label={t("trace", lang)}
+							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
+						>
+							<Activity size={15} />
 						</button>
 						{/* 复现锁 — 锁定实验输入与契约, 检漂移 + 一键复现。 */}
 						<button
