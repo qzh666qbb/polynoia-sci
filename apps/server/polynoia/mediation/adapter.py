@@ -20,6 +20,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from polynoia.runtime.confidence import derive_frame_confidence
 from polynoia.runtime.events import payload_hash
 from polynoia.storage import db as db_module
 from polynoia.storage.models import (
@@ -243,7 +244,11 @@ class TraceAdapter:
             facts=facts,
             source_refs=[{"type": "runtime_event", "id": event.id, "digest": digest}],
             risk_tags=_risk_tags(kind, facts),
-            confidence=1.0,
+            # A recorded event is execution evidence (fact), but a lost-contact
+            # effect's OUTCOME is not established -> derived as inferred, not 1.0.
+            confidence=derive_frame_confidence(
+                source_ref_complete=True, closed=kind != "effect_unknown"
+            ).confidence,
             occurred_at=event.occurred_at,
             runtime_seq=event.global_seq,
         )
@@ -320,7 +325,9 @@ class TraceAdapter:
             facts=facts,
             source_refs=[{"type": "conversation_event", "id": event.id, "digest": digest}],
             risk_tags=_risk_tags(kind, facts),
-            confidence=1.0,
+            confidence=derive_frame_confidence(
+                source_ref_complete=True, closed=True
+            ).confidence,
             occurred_at=event.created_at.isoformat() + "Z",
             runtime_seq=event.seq,
         )

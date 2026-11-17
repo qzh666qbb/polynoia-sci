@@ -259,6 +259,38 @@ async def test_adapter_drops_reasoning_and_redacts_secrets(fresh_db) -> None:
     assert "E_TIMEOUT" in ef.summary
 
 
+async def test_adapter_derives_confidence_from_closure(fresh_db) -> None:
+    # NodeVerdict P0-4: a recorded event is a fact (1.0), but a lost-contact
+    # effect's outcome is not established -> inferred (<1.0), never hardcoded 1.0.
+    rid, _, _ = await _run()
+    async with db_module.SessionLocal() as s:
+        for etype, eid in (
+            ("runtime.effect_completed", "eff-ok"),
+            ("runtime.effect_unknown", "eff-lost"),
+        ):
+            await EventStore().append(
+                s,
+                EventEnvelope(
+                    event_type=etype,
+                    aggregate_type="runtime_run",
+                    aggregate_id=rid,
+                    aggregate_seq=0,
+                    actor_principal_id=DEFAULT_LOCAL_HUMAN_PRINCIPAL_ID,
+                    correlation_id=rid,
+                    payload={"run_id": rid, "effect_id": eid},
+                    idempotency_key=f"conf-probe-{eid}",
+                ),
+                conv_id="c1",
+            )
+        await s.commit()
+    facts = await ADAPTER.collect_run(rid)
+    completed = next(f for f in facts if f.kind == "effect_completed")
+    unknown = next(f for f in facts if f.kind == "effect_unknown")
+    assert completed.confidence == 1.0
+    assert unknown.confidence < 1.0
+    assert unknown.confidence == 0.6  # unclosed-outcome ceiling
+
+
 def test_redact_secrets_patterns() -> None:
     assert "[REDACTED]" in redact_secrets("sk-abcdefghijklmnop")
     assert "[REDACTED]" in redact_secrets("Authorization: Bearer abc.def.ghi")

@@ -85,6 +85,26 @@ TraceProjection/TraceFrame/EvidenceBundle/InteractionCheckpoint/MediatorSession/
 | live LLM 进度回答 | U5+ | U4 确定性 shadow，避免无 Output Gate 时模型臆测外泄 |
 | `mediation.checkpoint_presented` / `mediation.intervention_queued` 事件启用 | U6/U7 | EventSpec 已前向声明，U4 不 emit |
 
+### 3.8 置信度派生规范（NodeVerdict P0-4 增补，2026-11-17）
+
+`TraceFrameRow.confidence` 字段早已存在但 adapter 硬编码 `1.0`——「字段存在」≠「诚实标注」。本次把 NodeVerdict（MIT）`confidenceOf` / `evidenceConfidence` / `clamp[0.3,0.95]` 的量化规则**重写为 Python 纯函数** `polynoia/runtime/confidence.py`（零 SQLAlchemy/I/O），让每个 frame 的把握度**可计算、可审计、可呈现**，并与 Jarvis「事实/推断/未知」三态对齐。
+
+**两态判据 = 有无执行证据，而非模型自评：**
+
+| band | 判据 | confidence | 呈现 |
+|---|---|---|---|
+| `fact` | 有完整 source_ref（真实事件 + digest）**且**结果已闭合 | `1.0` | 实线 / 绿 |
+| `inferred` | 有证据但结果未闭合 / 愈合边 / 样本不足 | `clamp[0.3, 0.95]`，**永不 1.0** | 虚线 / 琥珀 |
+| `unknown` | 无 source_ref（无执行证据） | `0.0`（低于 inferred 地板） | 灰 / 不猜测 |
+
+- **派生输入**：`source_ref_complete` / `closed` / `sample_count`（可选，窗口聚合用）。`evidence_confidence = closed/minSamples(3)` 线性打折，样本不足不硬猜。
+- **未闭合折扣**：`effect_unknown`（lost contact）的**结果**未建立 → `0.6` inferred（reason `unclosed_outcome`）；其余已记录事件是事实 → `1.0`。
+- **因果边**（P0-1 trace view 用）：`declared`（causation_event_id 显式父边）= fact `1.0` 实线；`gap_healed`（声明父缺失·愈合）= inferred `0.4` 虚线。**不引入 containment 启发式**（Polynoia 显式父边比 NodeVerdict 更强），**不定义从未产出的边类型**（NodeVerdict `out-of-order` 死代码是反面教材）。
+- **规则版本化**：`CONFIDENCE_RULES_VERSION="confidence/v1"`，改规则必须 bump，避免口径静默漂移（detector_versions 纪律，U5）。
+- **接线**：`mediation/adapter.py` 的 `_event_fact` / `_legacy_fact` 改调 `derive_frame_confidence(...)`（写入路径）；读路径（P0-1 inspector / trace_view）与 web 徽章 `lib/confidence.ts` 共用同一套 band→视觉映射（`band_for_confidence` 是精确逆映射）。
+- **诚实边界**：inferred 上限 `0.95` 永不宣称确定；fact `1.0` 必须带 source_ref；unknown `0.0` ≠ inferred 地板 `0.3`（「测不到」≠「测了不合格」）；置信度是**派生量**不是模型自报，呈现层只渲染服务端已算出的值，不重新臆测。
+- **测试**：`tests/runtime/test_confidence.py`（16，纯函数钉三态/clamp/样本折扣/边类型/版本/逆映射）+ `test_trace_projection.py::test_adapter_derives_confidence_from_closure`（lost-contact 0.6 vs completed 1.0）+ web `lib/confidence.test.ts`（7，band 逆映射/百分比封顶/视觉语言）。
+
 ---
 
 ## 4. 测试与回归
