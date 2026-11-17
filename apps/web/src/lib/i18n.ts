@@ -2122,6 +2122,28 @@ const STR = {
 		zh: "含模板代码",
 		en: "template code included",
 	},
+	/* NodeVerdict P0-4: confidence band visual language (shared by P0-1 edges). */
+	confidenceLabel: { zh: "把握度", en: "Confidence" },
+	confidenceFact: { zh: "事实", en: "Fact" },
+	confidenceInferred: { zh: "推断", en: "Inferred" },
+	confidenceUnknown: { zh: "未知", en: "Unknown" },
+	confidenceFactHint: {
+		zh: "有执行证据且结果已闭合",
+		en: "Execution evidence, closed outcome",
+	},
+	confidenceInferredHint: {
+		zh: "推断关系，永不宣称确定（上限 95%）",
+		en: "Inferred, never certain (capped at 95%)",
+	},
+	confidenceUnknownHint: {
+		zh: "无执行证据，不猜测",
+		en: "No execution evidence, not a guess",
+	},
+	confidenceReasonUnclosed: { zh: "结果未闭合", en: "Unclosed outcome" },
+	confidenceReasonGapHealed: { zh: "父边缺失·愈合", en: "Gap-healed parent" },
+	confidenceReasonNoSourceRef: { zh: "无来源引用", en: "No source ref" },
+	confidenceReasonInsufficientSamples: { zh: "样本不足", en: "Insufficient samples" },
+	confidenceReasonExplicitCausation: { zh: "显式因果父边", en: "Explicit causation" },
 } as const;
 
 export type TKey = keyof typeof STR;
