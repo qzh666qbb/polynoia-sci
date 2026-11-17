@@ -671,7 +671,7 @@ def test_is_concurrent_safe_surfaces_as_readonly_hint() -> None:
     rest, so this one flag gives claude isConcurrentSafe batching (keeps Pro login).
     Read-only/idempotent tools are safe; anything that mutates state is a barrier.
     """
-    SAFE = {"read", "grep", "glob", "recall", "wait", "search_literature", "verify_citations", "search_papers", "get_budget", "search_templates", "get_template", "check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "search_benchmarks"}
+    SAFE = {"read", "grep", "glob", "recall", "wait", "search_literature", "verify_citations", "search_papers", "get_budget", "search_templates", "get_template", "check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "check_units", "search_benchmarks"}
     for name, tool in TOOL_REGISTRY.items():
         hint = tool.spec().annotations.readOnlyHint
         assert hint == tool.is_concurrent_safe, f"{name}: spec hint != flag"

@@ -66,7 +66,7 @@ Draw.MolToFile(mol, "mol.svg")
 ## 产物契约
 
 - `chem/inputs.*`：输入分子清单（SMILES/SDF + 稳定标识）。
-- `chem/info.csv|json`：molInfo 描述符表，每列带单位与方法注（计算估计 vs 实验）。
+- `chem/info.csv|json`：molInfo 描述符表，每列带单位与方法注（计算估计 vs 实验）；单位/量纲用 `check_units`（只读）校验——如 TPSA 的 Å² 与 nm² 同为面积可换算，mw 的 g/mol（质量/物质的量）与单分子质量 Da **量纲不同**（数值相等靠阿伏伽德罗常数，非量纲恒等），catch 把面积当长度、把 g/mol 当 Da 等单位错误。
 - `chem/figures/*.svg|png`：molDraw 结构图（文件名对应分子标识）。
 - `chem/fingerprints.*` + `chem/similarity.csv`：指纹参数 + 相似性矩阵/排序（度量、阈值、依据）。
 - `chem/substruct_hits.csv`：子结构检索命中（查询 SMARTS、匹配分子、原子索引）。

@@ -35,9 +35,11 @@ import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Any
 
 from polynoia.domain.errors import ErrorCode, Result, Severity, err, ok
+from polynoia.research import units as _units
 
 ROW_INDEX_CAP = 50
 _ISOLATING = frozenset({Severity.ERROR, Severity.FATAL})
@@ -155,7 +157,18 @@ class ColumnExpectation:
     maximum: float | None = None
     allowed: tuple[str, ...] | None = None
     pattern: str | None = None
+    unit: str | None = None
     severity: Severity = Severity.ERROR
+
+
+@lru_cache(maxsize=512)
+def _declared_unit(expr: str) -> Result[_units.Unit]:
+    """Memoized parse of a column's declared unit (validated at build time).
+
+    Caching keeps the per-row dimensional check cheap over a full collection;
+    the expression is guaranteed parseable because ``expectations_from_dict``
+    rejects an invalid unit up front."""
+    return _units.parse_unit(expr)
 
 
 @dataclass(frozen=True)
@@ -206,6 +219,16 @@ def expectations_from_dict(obj: Any) -> Result[TableExpectations]:
                 re.compile(pattern)
             except re.error as exc:
                 return err(ErrorCode.EINVALID, f"columns[{i}].pattern is an invalid regex: {exc}")
+        unit = c.get("unit")
+        if unit is not None:
+            if not isinstance(unit, str) or not unit.strip():
+                return err(ErrorCode.EINVALID, f"columns[{i}].unit must be a non-empty unit expression")
+            parsed_unit = _units.parse_unit(unit)
+            if parsed_unit.is_err:
+                return err(
+                    ErrorCode.EINVALID,
+                    f"columns[{i}].unit is not a valid unit expression: {parsed_unit.error.message}",
+                )
         columns.append(
             ColumnExpectation(
                 column=name,
@@ -216,6 +239,7 @@ def expectations_from_dict(obj: Any) -> Result[TableExpectations]:
                 maximum=maximum,
                 allowed=allowed,
                 pattern=pattern,
+                unit=unit,
                 severity=severity,
             )
         )
@@ -266,7 +290,44 @@ def _column_issues(row: Mapping[str, Any], idx: int, exp: ColumnExpectation) -> 
             "pattern_mismatch", exp.severity,
             f"column {exp.column!r} does not match pattern {exp.pattern!r}", exp.column, (idx,), 1,
         ))
+    if exp.unit is not None:
+        issues.extend(_unit_issues(v, idx, exp.column, exp.unit, exp.severity))
     return issues
+
+
+def _unit_issues(
+    v: Any, idx: int, col: str, unit_expr: str, severity: Severity
+) -> list[QualityIssue]:
+    """Dimensional check (ErgalicsStudio P1-4): a plain number is assumed to be
+    in the column's declared unit; a quantity string must parse AND be
+    dimensionally compatible. Catches an agent's unit error — e.g. a ``'5 J'``
+    value in a column declared ``m``. Finiteness is left to the kind/min/max
+    checks; this rule cares only about dimension."""
+    du = _declared_unit(unit_expr).unwrap()
+    if _is_numeric(v):
+        return []
+    if isinstance(v, str):
+        q = _units.parse_quantity(v)
+        if q.is_err:
+            return [QualityIssue(
+                "unit_unparseable", severity,
+                f"column {col!r} value {v!r} is not a parseable quantity", col, (idx,), 1,
+            )]
+        qu = q.unwrap().unit
+        if qu is None:
+            return []  # bare numeric string — assumed to be in the declared unit
+        if not _units.compatible(qu, du):
+            return [QualityIssue(
+                "unit_incompatible", severity,
+                f"column {col!r} value unit {qu.symbol!r} incompatible with declared {du.symbol!r}",
+                col, (idx,), 1,
+            )]
+        return []
+    return [QualityIssue(
+        "unit_unparseable", severity,
+        f"column {col!r} value is not a quantity (expected a number or quantity string)",
+        col, (idx,), 1,
+    )]
 
 
 class _UniqueTracker:

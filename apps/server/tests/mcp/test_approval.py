@@ -36,6 +36,7 @@ from polynoia.sandbox import Sandbox
     ("manual", "plan_sweep", {"method": "grid", "axes": [{"name": "lr", "values": [0.1, 0.2]}]}, False),
     ("manual", "diff_runs", {"a": {"params": {}}, "b": {"params": {}}}, False),
     ("manual", "sweep_surface", {"cells": [], "x_axis": "x", "metric": "m"}, False),
+    ("manual", "check_units", {"expr": "J/(mol·K)"}, False),
     ("full_access", "write", {"path": ".env"}, False),
     ("full_access", "bash", {"command": "python analysis.py"}, False),
 ])

@@ -24,13 +24,15 @@ description: 实验数据处理流水线：数据体检、统计口径契约、�
 - 异常值与重复行（列出候选，不直接删）；
 - 分组变量的水平数与样本量。
 
-**机器可判定体检（check_data_quality，只读）**：人工体检之外，调 `check_data_quality` 把数据质量变成结构化证据，不靠 eyeball。传 `data_path`（workspace 内 `.csv`/`.json` 行记录文件）或 `rows`（内联行对象）；`expectations`（或 `expectations_path`）声明列规则——`required`/`kind`(number|integer|string|boolean)/`unique`/`minimum`/`maximum`/`allowed`/`pattern`/`severity`，外加复合 `unique_keys`。不传 expectations = 仅画像。返回三块：
+**机器可判定体检（check_data_quality，只读）**：人工体检之外，调 `check_data_quality` 把数据质量变成结构化证据，不靠 eyeball。传 `data_path`（workspace 内 `.csv`/`.json` 行记录文件）或 `rows`（内联行对象）；`expectations`（或 `expectations_path`）声明列规则——`required`/`kind`(number|integer|string|boolean)/`unique`/`minimum`/`maximum`/`allowed`/`pattern`/`unit`(量纲表达式)/`severity`，外加复合 `unique_keys`。不传 expectations = 仅画像。返回三块：
 
 - **quality**：每条规则一个 issue，带 `row_indices`（**上限 50 防报告膨胀**）+ 真实 `row_count`（受影响行数，永不截断）；`ok` 仅当无 error/fatal 行。
 - **profile**：单遍画像——推断列型、缺失数、精确去重基数、有限数值 min/max/mean、**IQR 离群候选**（启发式，`iqr_outliers_heuristic=true`，是候选不是定论）。
 - **split**：**dead-letter 隔离**——只有 error/fatal 级行证据才进 `rejected`，warning/info 行留在 `accepted`（「99.9% 好行不被坏行阻断」）。用 `accepted` 继续分析，`rejected` 行落 dead-letter 台账（index + 原因），**不静默丢弃**。
 
 口径与红线：expectations 的阈值/severity 在阶段 2 契约里冻结后再跑；**离群候选 ≠ 自动剔除**——剔除必须按事先声明的规则执行并写进报告（见红线），工具只判定不删改数据。CSV 数值列按 pandas 风格保守推断类型；**带前导零的标识符列声明 `kind=string`** 保留原文（字符串列跳过数值强转）。Excel 先用宿主 pandas 导出 `df.to_json(orient="records")` 成 typed JSON 再喂本端点。
+
+**量纲校验（check_units，只读）**：体检发现单位混杂、或分析脚本要换算/合并物理量时，调 `check_units` 把量纲变成机器证据，catch agent 单位错误（如把 `J/(mol·K)` 当能量、把 `cd` 当「厘·天」）。传 `expr`（单位表达式，递归下降解析 `J/(mol·K)`、`Pa·m^3`、`km/h`，SI 词头最长优先）；可选 `compatible_with`（判量纲相容）、`value`+`to`（换算，`difference=true` 走差值）、`sigfigs`（书写字串的有效数字位数）。`check_data_quality` 的 `unit` 期望复用同一引擎：**纯数字按声明单位采信**（有限性交给 kind/min/max），**带单位的量纲串（如 `"5 J"`）必须能解析且与声明单位量纲相容**，否则报 `unit_unparseable`/`unit_incompatible`。诚实边界：**只做线性量纲代数**（乘/除/幂，7 个 SI 指数），不是完整量值演算；**°C/°F 是仿射单位，只按差值换算**（Δ°C=ΔK、Δ°F=5/9·ΔK），**绝对偏移换算明确放弃**（报 EUNSUPPORTED，绝不伪造数字）；换算因子用 SI 精确定义/钉死常数（eV/cal/atm/Da），非测量不确定度；**有效数字按书写字串分解**——整数尾零无小数点视为不显著（`100`→1、`100.`→3、`1.00e2`→3，约定非猜测），全零记 1，不发明浮点已丢失的精度。工具只判定不删改数据。
 
 **机器可判定 schema 推断（infer_schema，只读）**：体检之外，调 `infer_schema` 在分析前把数据结构变成可确认的候选 schema。传 `data_path`（workspace 内 `.csv`/`.json` 行记录文件）或 `rows`（内联行对象）。返回四块：
 

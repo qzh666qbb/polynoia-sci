@@ -2837,6 +2837,113 @@ class _SweepSurfaceTool(_ToolBase):
         return {"kind": "sweep_surface", **res.unwrap().to_dict()}
 
 
+class _CheckUnitsTool(_ToolBase):
+    name = "check_units"
+    is_concurrent_safe = True  # read-only dimensional validation / conversion
+    description = (
+        "Validate unit expressions + catch dimensional errors (read-only). expr: a "
+        "unit expression to parse ('J/(mol·K)', 'm/s^2', 'km', 'mg'). Optional "
+        "compatible_with: another expression — reports whether they share the same "
+        "SI dimension (J/(mol·K) is molar entropy / heat capacity, NOT energy). "
+        "Optional value + to: convert a quantity (linear, multiplicative only). "
+        "difference=true treats value as a Δ so temperature INTERVALS convert "
+        "(Δ°F = 5/9·ΔK, Δ°C = ΔK); ABSOLUTE °C/°F offset conversion is intentionally "
+        "REFUSED — an additive offset is incompatible with linear dimensional "
+        "algebra, so the conversion returns an honest EUNSUPPORTED, never a fake "
+        "number. Optional sigfigs: a WRITTEN numeric string → its significant-figure "
+        "count (trailing zeros significant only with a decimal point: '100'→1, "
+        "'100.'→3, '1.2300'→5). HONEST: linear dimensional algebra over the 7 SI "
+        "base exponents [m,kg,s,A,K,mol,cd]; exact SI conversion factors; never "
+        "fabricates a conversion or precision a float already lost."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "expr": {
+                "type": "string",
+                "description": "Unit expression to parse, e.g. 'J/(mol·K)', 'm/s^2', 'km'.",
+            },
+            "compatible_with": {
+                "type": "string",
+                "description": "Another unit expression; report dimensional compatibility with expr.",
+            },
+            "value": {
+                "type": "number",
+                "description": "A quantity magnitude in expr units; with 'to', converts it.",
+            },
+            "to": {
+                "type": "string",
+                "description": "Target unit expression for conversion (requires value).",
+            },
+            "difference": {
+                "type": "boolean",
+                "description": "Treat value as a Δ (difference) — allows °C/°F interval conversion. Default false.",
+            },
+            "sigfigs": {
+                "type": "string",
+                "description": "A written numeric string to count significant figures, e.g. '1.2300'.",
+            },
+        },
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research import units as un
+
+        expr = args.get("expr")
+        sig = args.get("sigfigs")
+        if expr is None and sig is None:
+            return {
+                "kind": "error",
+                "error": "provide expr (a unit expression) and/or sigfigs (a numeric string)",
+            }
+        out: dict[str, Any] = {"kind": "unit_check"}
+        if expr is not None:
+            parsed = un.parse_unit(expr)
+            if parsed.is_err:
+                return {"kind": "error", "error": parsed.error.message}
+            unit = parsed.unwrap()
+            out["unit"] = unit.to_dict()
+            cw = args.get("compatible_with")
+            if cw is not None:
+                other = un.parse_unit(cw)
+                if other.is_err:
+                    return {"kind": "error", "error": other.error.message}
+                out["compatible_with"] = other.unwrap().to_dict()
+                out["compatible"] = un.compatible(unit, other.unwrap())
+            to = args.get("to")
+            value = args.get("value")
+            if (to is None) != (value is None):
+                return {"kind": "error", "error": "conversion requires both 'value' and 'to'"}
+            if to is not None and value is not None:
+                target = un.parse_unit(to)
+                if target.is_err:
+                    return {"kind": "error", "error": target.error.message}
+                tu = target.unwrap()
+                diff = bool(args.get("difference", False))
+                conv = (
+                    un.convert_difference(value, unit, tu)
+                    if diff
+                    else un.convert(value, unit, tu)
+                )
+                if conv.is_err:
+                    out["conversion"] = {
+                        "ok": False, "code": conv.error.code.value,
+                        "error": conv.error.message, "difference": diff,
+                    }
+                else:
+                    out["conversion"] = {
+                        "ok": True, "value": value, "from": unit.symbol,
+                        "to": tu.symbol, "result": conv.unwrap(), "difference": diff,
+                    }
+        if sig is not None:
+            sf = un.sigfigs(sig)
+            if sf.is_err:
+                return {"kind": "error", "error": sf.error.message}
+            out["sigfigs"] = {"input": sig, "count": sf.unwrap()}
+        out["label"] = un.UNITS_LABEL
+        return out
+
+
 class _RecordRunTool(_ToolBase):
     name = "record_run"
     # Mutating ledger write — a concurrency barrier (like report/remember), NOT
@@ -4231,6 +4338,7 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _PlanSweepTool,
         _DiffRunsTool,
         _SweepSurfaceTool,
+        _CheckUnitsTool,
         _RecordRunTool,
         _SearchBenchmarksTool,
         _SearchLiteratureTool,
@@ -4271,9 +4379,11 @@ _LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ
 # infer its schema + drift vs a baseline (infer_schema), tidy its data through
 # an auditable, code-exporting step chain (run_etl) instead of opaque bash,
 # precheck a publication figure against venue submission rules (check_figure),
-# and design/compare parameter sweeps (plan_sweep / diff_runs / sweep_surface —
-# inline-only planning + structural A/B + mean response surface, never executes).
-_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface"}
+# design/compare parameter sweeps (plan_sweep / diff_runs / sweep_surface —
+# inline-only planning + structural A/B + mean response surface, never executes),
+# and validate units / dimensions + significant figures (check_units — linear
+# dimensional algebra, °C/°F difference-only, never executes).
+_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "check_units"}
 # WRITE the structured experiment ledger (record_run) — everyone who can run an
 # experiment must be able to record it (the lineage source of truth). A mutating
 # barrier, but a benign platform-internal write (like remember/report), so it rides

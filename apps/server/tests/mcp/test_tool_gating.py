@@ -46,9 +46,9 @@ RECALL = {"recall"}
 LITERATURE = {"search_literature", "verify_citations", "search_papers"}
 # Read-only experiment validation (metric contract + data quality + schema
 # inference + auditable ETL + figure submission precheck + parameter-sweep
-# planning / A/B diff / mean response surface) rides every builder tier (incl.
-# workers).
-METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface"}
+# planning / A/B diff / mean response surface + unit dimensional check) rides
+# every builder tier (incl. workers).
+METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "check_units"}
 # Read-only benchmark-task catalog — selection advice for everyone.
 BENCH = {"search_benchmarks"}
 # WRITE the structured experiment ledger (record_run) — a benign platform-internal
@@ -354,6 +354,20 @@ def test_sweep_tools_are_read_only_all_tiers():
         assert holders == {"orchestrator", "generalist", "group_member"}, name
         assert name not in DANGEROUS, name
         assert TOOL_REGISTRY[name].is_concurrent_safe is True, name
+
+
+def test_check_units_is_read_only_all_tiers():
+    """check_units (ErgalicsStudio P1-4) is a pure dimensional-algebra / unit
+    conversion / significant-figure check: it parses a unit expression, compares
+    dimensions, converts a value, or counts sigfigs. It takes no file path and
+    mutates nothing, so everyone who can run an experiment must be able to catch
+    their own unit errors — it rides all three tiers and is concurrency-safe. Pin
+    the holder set + read-only flag so a refactor cannot quietly restrict it or
+    leak it into a write bucket."""
+    holders = {role for role in ROLE_TOOLS if "check_units" in ROLE_TOOLS[role]}
+    assert holders == {"orchestrator", "generalist", "group_member"}
+    assert "check_units" not in DANGEROUS
+    assert TOOL_REGISTRY["check_units"].is_concurrent_safe is True
 
 
 def test_record_run_rides_all_tiers_but_is_not_dangerous():

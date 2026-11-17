@@ -51,7 +51,7 @@ description: 学术交付物排版与出版级图表：LaTeX 论文/PDF（venue 
 ## 验证与交付
 
 1. LaTeX 编译通过、零 undefined 引用；`consistency_check.py` exit 0；`verify_citations` 通过。
-2. 每张图 ↔ run_id/脚本/源数据可核对；图表数字与正文一致（精修清单第 2 项）；投稿图过 `check_figure` 预检（ERROR 级缺陷修到 0，warning/info 如实呈现给人定夺，缺失字段标 unknown 不伪造通过）。
+2. 每张图 ↔ run_id/脚本/源数据可核对；图表数字与正文一致（精修清单第 2 项）；**全文单位/量纲经 `check_units`（只读）校验相容**（坐标轴/表格/正文同一物理量量纲一致，换算因子用 SI 精确定义；°C/°F 仅按差值换算，绝对偏移换算工具拒绝、不伪造），**有效数字按测量精度书写不过度声称**（`sigfigs` 按书写字串判定，整数尾零无小数点不显著）；投稿图过 `check_figure` 预检（ERROR 级缺陷修到 0，warning/info 如实呈现给人定夺，缺失字段标 unknown 不伪造通过）。
 3. 交付物清单：PDF/LaTeX 源 + `.bib` + 图（矢量+脚本+源数据+sidecar+`figure-check-*.json` 预检 artifact）+ 海报（如适用）+ 评审记录。
 4. 协调者验收后统一 `present`；外发（投稿/上传/分享）类动作必须人工确认。
 5. **AI 生成披露（蓝图 §9，默认开·可关）**：稿件内加披露小节（LaTeX `\section*{AI 生成披露}`：生成方式=AI 辅助起草·人类始终在环、生成者、日期、人工评审状态、数据不出本机）；`present` 时平台默认附披露记录 + `AI-DISCLOSURE.md` sidecar，终稿批准后传 `ai_disclosure={"human_review":{"status":"approved","ref":"<G14 或决定 id>"}}`，用户显式退出才传 `false`。**未真批准不得写"已批准"**；传播/投稿按目标刊物与行业共识（Sakana 条款）显著声明 AI 辅助。
