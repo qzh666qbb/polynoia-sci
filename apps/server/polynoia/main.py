@@ -127,6 +127,27 @@ async def lifespan(_app: FastAPI):
         if _dirty:
             await _s.commit()
 
+    # LingFrame P0-2: freeze the platform shared-contract snapshot (MCP tool input
+    # schemas + message payload kinds) at startup so any runtime mutation of a
+    # published shape fails closed (ensureMutable). The committed-baseline drift
+    # check is ADVISORY here (the CI test is the hard gate); exception-isolated so
+    # it never blocks boot, like the recovery hooks below.
+    try:
+        from polynoia import contracts
+
+        _snap = contracts.freeze_contracts()
+        _report = contracts.verify_against_baseline()
+        if _report.ok:
+            logging.getLogger("polynoia.main").info(
+                "contracts frozen: %d entries (%s)", len(_snap.entries), _snap.sha256[:19]
+            )
+        else:
+            logging.getLogger("polynoia.main").warning(
+                "contract drift vs baseline: %s", "; ".join(_report.violations)
+            )
+    except Exception:
+        logging.getLogger("polynoia.main").exception("contract freeze failed")
+
     # U3 recovery scanner (§13.4): a prior instance may have died mid-turn, leaving
     # Runs whose lease expired. Detect them and establish a fenced recovery point,
     # or fail closed with an explicit reason (§13.5). Flagged + exception-isolated so

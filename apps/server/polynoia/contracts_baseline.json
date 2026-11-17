@@ -1,0 +1,3730 @@
+{
+  "entries": [
+    {
+      "name": "ask_user",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "questions": {
+            "description": "1–4 questions for the user.",
+            "items": {
+              "properties": {
+                "id": {
+                  "description": "short unique id",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "single",
+                    "multi",
+                    "fill"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "description": "the question text",
+                  "type": "string"
+                },
+                "optional": {
+                  "type": "boolean"
+                },
+                "options": {
+                  "items": {
+                    "properties": {
+                      "desc": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "label"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "placeholder": {
+                  "description": "for kind=fill",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "title": {
+            "description": "Short title for the question card.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "questions"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:370e02435ddadb1de7f7abeab83f87e02ba0a73e0ebc08d0784fc9400eb1f8b3"
+    },
+    {
+      "name": "bash",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "label": {
+            "description": "Optional short human label, shown if the command is auto-promoted to a background process, e.g. 'Vue dev server'.",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 30,
+            "description": "Max seconds of NO OUTPUT before kill (IDLE, not total). Streaming commands run as long as they're active; raise it for intentionally-silent long commands.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:be2cb6e2d7a4c5f85411082d5d852aace4a0bd53bb24a3eb5ba3eb92975286f6"
+    },
+    {
+      "name": "check_data_quality",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "data_path": {
+            "description": "Workspace path to a .csv or .json (list of row objects) data file.",
+            "type": "string"
+          },
+          "expectations": {
+            "description": "Inline {columns: [...], unique_keys: [[...]]} expectations.",
+            "type": "object"
+          },
+          "expectations_path": {
+            "description": "Workspace path to a JSON expectations file. Alternative to expectations.",
+            "type": "string"
+          },
+          "rows": {
+            "description": "Inline list of row objects. Alternative to data_path.",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:71d7e60f91764658af129a3c61b7f48069259380c75df3b9fc43bc21571c7064"
+    },
+    {
+      "name": "check_figure",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "caption_label": {
+            "description": "Figure/panel label for the drafted caption (e.g. '1' or '2a').",
+            "type": "string"
+          },
+          "caption_stats": {
+            "description": "Stats to narrate into a caption (mean/sd/sem/ci/n/groups/test/p/trend). NO LLM — only the given numbers.",
+            "type": "object"
+          },
+          "caption_title": {
+            "description": "Short title for the drafted caption.",
+            "type": "string"
+          },
+          "columns": {
+            "description": "Single (1) or double (2) column layout for the matplotlib template (default 1).",
+            "enum": [
+              1,
+              2
+            ],
+            "type": "integer"
+          },
+          "figure_path": {
+            "description": "Workspace path to the figure (.pdf/.svg/.eps/.png/.tiff/.jpg). Format from the extension; PNG header gives dpi/size/color.",
+            "type": "string"
+          },
+          "meta": {
+            "description": "Inline metadata overrides (highest precedence): dpi, width_mm, min_font_pt, fonts_embedded, color_mode, panel_count, panel_labels, has_error_bars, error_bar_kind, n, significance_marked, significance_test, axis_labels_present, units_present, run_id, source_data, script, caption, art_kind, pdf_is_raster.",
+            "type": "object"
+          },
+          "sidecar_path": {
+            "description": "Workspace path to the figure's JSON metadata sidecar. Auto-discovered as <figure stem>.json when omitted.",
+            "type": "string"
+          },
+          "template": {
+            "description": "Venue name (ieee/elsevier/nature/generic) or a custom config object. When given, also returns matplotlib template code + rcParams.",
+            "type": [
+              "string",
+              "object"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:fd1c38f256171c502369b55f96a801c838da571f0967f4db7c7b14345a2ef36c"
+    },
+    {
+      "name": "check_metrics",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "contract_path": {
+            "description": "Path to the baseline metric_contract.json in the workspace.",
+            "type": "string"
+          },
+          "metrics": {
+            "description": "Flat {metric_id: number} submission. Alternative to metrics_path.",
+            "type": "object"
+          },
+          "metrics_path": {
+            "description": "Path to a JSON file holding the flat {metric_id: number} submission.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contract_path"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:f7507d99d958f499854d4f8d490478237f41b9d6a0971e5a2e05486d2a197b05"
+    },
+    {
+      "name": "check_units",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "compatible_with": {
+            "description": "Another unit expression; report dimensional compatibility with expr.",
+            "type": "string"
+          },
+          "difference": {
+            "description": "Treat value as a Δ (difference) — allows °C/°F interval conversion. Default false.",
+            "type": "boolean"
+          },
+          "expr": {
+            "description": "Unit expression to parse, e.g. 'J/(mol·K)', 'm/s^2', 'km'.",
+            "type": "string"
+          },
+          "sigfigs": {
+            "description": "A written numeric string to count significant figures, e.g. '1.2300'.",
+            "type": "string"
+          },
+          "to": {
+            "description": "Target unit expression for conversion (requires value).",
+            "type": "string"
+          },
+          "value": {
+            "description": "A quantity magnitude in expr units; with 'to', converts it.",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:cb9e0c8803e174bd80491974a36e3e52153a278c8a8ad89091868ba81ed61ee8"
+    },
+    {
+      "name": "continue_discussion",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "participants": {
+            "description": "Optional teammate display names for the next round. Omit or pass [] to use the original discussion participants.",
+            "items": {
+              "description": "Teammate display name",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "prompt": {
+            "description": "What the next round should clarify. Keep it concrete; this will be sent to the selected discussion participants.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:2b547b009f5224aeeaba631d391147b86c3dd57602e70ad027fbeee8d9aa3d99"
+    },
+    {
+      "name": "diff_runs",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "a": {
+            "description": "Reference run: {params:{...}, metrics:{...}} (extra run fields are ignored).",
+            "type": "object"
+          },
+          "b": {
+            "description": "Comparison run: {params:{...}, metrics:{...}}.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "a",
+          "b"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:0fa431739290ef9e847cef94c20991fb6f09dd4dea4bbe4d5a2c98d22aed368c"
+    },
+    {
+      "name": "discuss",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "participants": {
+            "description": "≥2 teammate display names who should weigh in.",
+            "items": {
+              "description": "Teammate display name",
+              "type": "string"
+            },
+            "minItems": 2,
+            "type": "array"
+          },
+          "topic": {
+            "description": "What the team should discuss (plain prose).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic",
+          "participants"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:fb0a31139253c7297a2c2ee67c23240066e06c60b6b4b04753e80aa8c87002f8"
+    },
+    {
+      "name": "dispatch",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "contract": {
+            "description": "Optional shared contract ALL sub-tasks must honor verbatim: interface / field names / routes / ports / data shapes. Injected into every teammate's prompt and used for final verification. Auto-recorded into shared memory; do NOT also call remember(kind=contract) for this batch. Leave empty only for truly independent tasks. PLAIN PROSE only — name fields in words (from, to, amount: int), do NOT embed quoted JSON literals; embedded quotes break this call.",
+            "maxLength": 8000,
+            "type": "string"
+          },
+          "need_continue": {
+            "description": "Set TRUE when this batch is NOT the final phase — i.e. after it lands you intend to keep working (dispatch the next phase, re-dispatch rework, or integrate). The platform then gives you a follow-up turn in which you ARE allowed to dispatch again. Leave FALSE/omit for the last phase: that follow-up turn is terminal (verify + present + summarize, no dispatch).",
+            "type": "boolean"
+          },
+          "tasks": {
+            "description": "REQUIRED — the actual assignments (this IS the point of dispatch). One item per teammate, each {agent, note}. Always an array, even for a single teammate. NOTE: `contract` and `title` are extras — they do NOT replace `tasks`; you must still list who does what here.",
+            "items": {
+              "properties": {
+                "agent": {
+                  "description": "Teammate display name",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "≤20-char UI label",
+                  "type": "string"
+                },
+                "note": {
+                  "description": "Complete self-contained prompt, PLAIN PROSE. Describe shapes in words (from/to/amount: int) — do NOT embed {\"...\"} JSON literals; the quotes break this call.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "agent",
+                "note"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "title": {
+            "description": "Short title for the parallel batch (UI card header).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:bf88b6a1f3a83b46f8f74b7bea29f861be4738391557f3e1939d56186b4b6263"
+    },
+    {
+      "name": "edit",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "near_line": {
+            "description": "Optional tie-breaker for LARGE files: when old_string matches MULTIPLE places, edit the ONE nearest this line (e.g. the line grep gave you) instead of failing — saves widening old_string. Ignored when the match is already unique or replace_all is set.",
+            "type": "integer"
+          },
+          "new_string": {
+            "description": "Replacement text.",
+            "type": "string"
+          },
+          "old_string": {
+            "description": "Exact text to find (must be unique unless replace_all). Copy it verbatim from a prior read — do NOT include the line-number prefix.",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "replace_all": {
+            "default": false,
+            "description": "Replace ALL occurrences instead of requiring a unique match.",
+            "type": "boolean"
+          },
+          "turn_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "old_string",
+          "new_string"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:faf378efd82dbf55f632132b967f5e42570939911ad13a1f6e82f23a8f4ac9f3"
+    },
+    {
+      "name": "get_budget",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "sha256": "sha256:efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49"
+    },
+    {
+      "name": "get_template",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "template_id": {
+            "description": "Template id returned by search_templates.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template_id"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:bf5d6e4a744d3311927d7a51a6f9fb95e01bfc8038e95dad54ec52d01f35a152"
+    },
+    {
+      "name": "glob",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "pattern": {
+            "description": "e.g. '**/*.py' or 'src/**/*.ts'",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:cc21bd47bd481dd90a5d9f4ffd1d75380087685fd0d61462f63a5f5ca99de479"
+    },
+    {
+      "name": "grep",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "glob": {
+            "description": "Filename glob filter",
+            "type": "string"
+          },
+          "path": {
+            "default": ".",
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:196f51cec46abd276ba49113b69ff887a5021c47e22303f9da506c61f8cd65b8"
+    },
+    {
+      "name": "infer_schema",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "baseline_schema_path": {
+            "description": "Workspace path to a prior schema report JSON (with a columns list) to diff against.",
+            "type": "string"
+          },
+          "data_path": {
+            "description": "Workspace path to a .csv or .json (list of row objects) data file.",
+            "type": "string"
+          },
+          "rows": {
+            "description": "Inline list of row objects. Alternative to data_path.",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:572cdb6da68a0f900543fd81929b7ef4219667a13ee2e459b4fe7db1aad4c11c"
+    },
+    {
+      "name": "plan_sweep",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "axes": {
+            "description": "grid: [{name, values:[...]}]. lhs: [{name, low, high}] numeric ranges (low < high).",
+            "type": "array"
+          },
+          "cells": {
+            "description": "list method only: explicit param objects [{param: value}, ...].",
+            "type": "array"
+          },
+          "done_keys": {
+            "description": "Cell keys already done (from the ledger) — the plan returns the pending subset for breakpoint resume.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "method": {
+            "description": "Expansion method (default grid).",
+            "enum": [
+              "grid",
+              "list",
+              "lhs"
+            ],
+            "type": "string"
+          },
+          "n": {
+            "description": "lhs only: number of samples (positive integer).",
+            "type": "integer"
+          },
+          "seed": {
+            "description": "lhs only: RNG seed for reproducible sampling (default 0).",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:c8c2d7be9084d8816cb8eb5ec78bb7b1144d85b2e4e113e43cc7f1aabd9768c8"
+    },
+    {
+      "name": "present",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "ai_disclosure": {
+            "description": "AI-generation disclosure (blueprint §9). DEFAULT-ON for manuscript documents (.docx/.pdf/.tex/.md/.odt/.rtf): a disclosure record is attached to the panel and an AI-DISCLOSURE.md sidecar is written next to the files. Pass `false` to OPT OUT (e.g. presenting a README or non-manuscript doc). Pass an object to customize — notably `human_review`: {status:'approved'|'pending'|'rejected'|'unspecified', ref:'G14/W9 or decision id', note:'...'} — fill `approved`+`ref` from the final-approval ask_user gate when presenting the final manuscript. Also accepts `scope` and `note`. Omit for the default-on behavior."
+          },
+          "links": {
+            "description": "External URLs to show alongside files: a deployed preview/container URL (kind=web, opens in browser) or a download URL (kind=download, triggers a download).",
+            "items": {
+              "properties": {
+                "bytes": {
+                  "description": "Download size in bytes, when known",
+                  "type": "integer"
+                },
+                "kind": {
+                  "description": "web = clickable, opens new tab; download = triggers file download",
+                  "enum": [
+                    "web",
+                    "download"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "description": "Human label, e.g. '预览(临时 30 分钟)' or 'source.zip'",
+                  "type": "string"
+                },
+                "note": {
+                  "description": "Short hint, e.g. 'container · port 8080'",
+                  "type": "string"
+                },
+                "url": {
+                  "description": "The link target (http(s) URL or absolute /api/... path)",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "One-line note to the user shown above the entries (what was delivered)",
+            "type": "string"
+          },
+          "path": {
+            "description": "A single workspace-relative file path",
+            "type": "string"
+          },
+          "paths": {
+            "description": "Workspace-relative file paths to bundle into one panel",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:b7b5be81ded2d97a4202b838cac37e3cbbd9a0d6eaa5611dbbaf24fcecfab90f"
+    },
+    {
+      "name": "read",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "limit": {
+            "description": "Max lines to return (default 2000)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "1-indexed line to start at",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "path": {
+            "description": "Path to file (relative to sandbox root, or absolute within sandbox)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:bb46a175450e40d8d41faff9ce215f2e2fc6d5d879cab9822594cdc46433f4f8"
+    },
+    {
+      "name": "recall",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "kind": {
+            "description": "Optional filter; omit to get everything.",
+            "enum": [
+              "decision",
+              "artifact",
+              "contract",
+              "finding",
+              "episode"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:860969a32f75bdc6c03b2cdbb6cad3bb2fe174e59e93c8219b5494d8c359cc32"
+    },
+    {
+      "name": "record_run",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "code_commit": {
+            "description": "Worktree commit SHA whose message contains run_id.",
+            "type": "string"
+          },
+          "error": {
+            "description": "Failure reason when status != ok.",
+            "type": "string"
+          },
+          "inputs": {
+            "description": "Input file refs (data version). Each {file_id, path, sha256?}.",
+            "items": {
+              "properties": {
+                "file_id": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file_id",
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "label": {
+            "description": "Intent: which hypothesis / what changed.",
+            "type": "string"
+          },
+          "metrics": {
+            "description": "Flat {metric_id: number} results — report ALL contract metrics.",
+            "type": "object"
+          },
+          "note": {
+            "description": "Free-text caveat / summary.",
+            "type": "string"
+          },
+          "outputs": {
+            "description": "Output artifact refs (logs/models/figures). Each {file_id, path, sha256?}.",
+            "items": {
+              "properties": {
+                "file_id": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file_id",
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "params": {
+            "description": "Frozen configuration (hyperparameters etc.).",
+            "type": "object"
+          },
+          "parent_run": {
+            "description": "run_id this run iterates on.",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "Unique run id within the project (e.g. R-001).",
+            "type": "string"
+          },
+          "seed": {
+            "description": "Random seed (as text).",
+            "type": "string"
+          },
+          "source": {
+            "description": "What kind of run produced this record.",
+            "enum": [
+              "experiment",
+              "analysis",
+              "figure",
+              "etl",
+              "import",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "Outcome. A failed run is recorded too (with error).",
+            "enum": [
+              "ok",
+              "failed",
+              "killed",
+              "superseded"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "source",
+          "label"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:bfd5279afaf218728fb3bad2385fa3fbc32bb7a95904237dadac8ae08b62f012"
+    },
+    {
+      "name": "remember",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "boundaries": {
+            "description": "finding/episode only: where this conclusion does NOT apply (dataset/setup/scope limits). Prevents over-generalization.",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "confidence": {
+            "description": "finding/episode only: how strong the evidence is.",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          },
+          "content": {
+            "description": "The fact. Decision / interface, or an evidence-backed finding/lesson.",
+            "maxLength": 8000,
+            "type": "string"
+          },
+          "evidence_paths": {
+            "description": "finding/episode only: workspace paths proving the claim (run files, logs, figures, verification reports).",
+            "items": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "kind": {
+            "description": "What kind of shared fact this is.",
+            "enum": [
+              "decision",
+              "artifact",
+              "contract",
+              "finding",
+              "episode"
+            ],
+            "type": "string"
+          },
+          "retrieval_hints": {
+            "description": "finding/episode only: keywords future turns would search by.",
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "supersedes_id": {
+            "description": "Optional active memory id returned by recall. Replaces it immutably; omit kind to inherit the original kind.",
+            "maxLength": 26,
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:5f740a4edf5243dd8d83d3f87561a9f12109797d7b2428f641a08099aa7e523b"
+    },
+    {
+      "name": "report",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "contract_ok": {
+            "description": "Does your work conform to the shared/locked contract?",
+            "type": "boolean"
+          },
+          "deliverables": {
+            "description": "What you actually produced — file names + one line each.",
+            "maxLength": 6000,
+            "type": "string"
+          },
+          "notes": {
+            "description": "(optional) caveats, risks, or what's still missing.",
+            "maxLength": 1500,
+            "type": "string"
+          },
+          "status": {
+            "description": "Your honest self-assessment of the task outcome.",
+            "enum": [
+              "ok",
+              "partial",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "deliverables"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:0164eb1ef0a8a74fa3cd7e0399f3dc81b7cb0890dc2e64794a4ba334fb9d87db"
+    },
+    {
+      "name": "request_project_access",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "reason": {
+            "description": "Why you need project access — what you intend to do.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:c3b26d3eeb1889f8fc41fa617b6271864c52bcabd122edc9cccf5b74bd53616c"
+    },
+    {
+      "name": "resolve_conflict",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "conflict_id": {
+            "description": "The conflict's id (given in the fix request). Omit only if you have exactly one open conflict on your branch.",
+            "type": "string"
+          },
+          "deletions": {
+            "description": "paths to delete",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "resolutions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "path → complete merged file text (no conflict markers)",
+            "type": "object"
+          },
+          "sides": {
+            "additionalProperties": {
+              "enum": [
+                "ours",
+                "theirs"
+              ],
+              "type": "string"
+            },
+            "description": "path → 'ours' (main) or 'theirs' (your branch)",
+            "type": "object"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "sha256": "sha256:3d20d21bfa26ae32028598ff1dd38cd246734c8e40d905cbf72494e79f14960f"
+    },
+    {
+      "name": "run_background",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "label": {
+            "description": "Short label for logs/UI.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:95d952923244110dd26723cb7bdff4053006796fba217c72543040693ed3d4a6"
+    },
+    {
+      "name": "run_etl",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "data_path": {
+            "description": "Workspace path to a .csv or .json (list of row objects) data file.",
+            "type": "string"
+          },
+          "export": {
+            "description": "Code dialects to export (default pandas/r/sql). Pass [] to skip.",
+            "items": {
+              "enum": [
+                "pandas",
+                "r",
+                "sql"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "row_cap": {
+            "description": "Max rows in the returned preview (default 500). row_count stays truthful.",
+            "type": "integer"
+          },
+          "rows": {
+            "description": "Inline list of row objects. Alternative to data_path.",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "steps": {
+            "description": "Ordered list of {kind, params, label?} transform steps.",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:3480a5ae18a327a59ec2e6f4eb50b0d3ac13390a4bec2636b05322b7919076ac"
+    },
+    {
+      "name": "save_template",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "aliases": {
+            "description": "Aliases / abbreviations for matching (e.g. 'ACL').",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "issn": {
+            "type": "string"
+          },
+          "profile_json": {
+            "description": "Structured eight-block profile (02 §2.4).",
+            "type": "object"
+          },
+          "profile_md": {
+            "description": "Human-readable profile markdown.",
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "template_id": {
+            "description": "Existing template id to revise (omit to create a new one).",
+            "type": "string"
+          },
+          "template_type": {
+            "enum": [
+              "latex",
+              "docx",
+              "pdf-guideline",
+              "sample-paper",
+              "csl"
+            ],
+            "type": "string"
+          },
+          "venue_name": {
+            "description": "Venue / journal / school name.",
+            "type": "string"
+          },
+          "year_edition": {
+            "description": "e.g. '2026' / '2025-06'.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:4de454f87b14796314cea340bfcbb7fbc4cfe44acee9021d992b4bf2c14ad632"
+    },
+    {
+      "name": "search_benchmarks",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "difficulty": {
+            "description": "Restrict to one difficulty level.",
+            "enum": [
+              "easy",
+              "medium",
+              "hard",
+              "expert"
+            ],
+            "type": "string"
+          },
+          "gpu_count": {
+            "description": "GPUs actually available (default 0 — only pass what the user confirmed).",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Entry id from a previous search — returns the FULL entry.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Max results (1-20, default 10).",
+            "type": "integer"
+          },
+          "max_hours": {
+            "description": "Wall-clock budget in hours; tasks whose minimum estimate exceeds it are excluded.",
+            "type": "number"
+          },
+          "query": {
+            "description": "Keyword over name/description/tags, e.g. 'text classification'.",
+            "type": "string"
+          },
+          "verify_path": {
+            "description": "With id: workspace path of a downloaded archive to sha256-verify.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:e17dd9e4cb78614f49c8fb898da92e7cbf97bf720bc1e95a5fddd17c09972a6c"
+    },
+    {
+      "name": "search_literature",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "all_projects": {
+            "description": "Search every project's library, not just the current one.",
+            "type": "boolean"
+          },
+          "detect_contradictions": {
+            "description": "Also run the optional contradiction pass over the hits (requires a configured evidence model).",
+            "type": "boolean"
+          },
+          "query": {
+            "description": "Natural-language question or topic, e.g. 'how does self-attention replace recurrence'. Match the papers' language.",
+            "type": "string"
+          },
+          "top_k": {
+            "description": "Max passages to return (default 5).",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "with_evidence": {
+            "description": "Force evidence scoring/summaries on or off. Omit to annotate automatically when an evidence model is configured.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:375d85d41f8d79237f28c75640e2a7a0d2c37e0b8429032ba13875860a27821d"
+    },
+    {
+      "name": "search_papers",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "limit": {
+            "description": "Max results per source (1-25, default 10).",
+            "type": "integer"
+          },
+          "query": {
+            "description": "Search query (topic, keywords, or paper title).",
+            "type": "string"
+          },
+          "sources": {
+            "description": "Restrict to these sources (default: all enabled).",
+            "items": {
+              "enum": [
+                "arxiv",
+                "paper-search",
+                "zotero"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:2fc8b4de6f0d8cb7d0214c9002c64a008dab0feeabb737ffd9260ef61594a727"
+    },
+    {
+      "name": "search_templates",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "issn": {
+            "description": "ISSN for exact matching (optional).",
+            "type": "string"
+          },
+          "query": {
+            "description": "Venue name or alias, e.g. 'ACL' / 'NeurIPS' / '计算机学报'.",
+            "type": "string"
+          },
+          "top_k": {
+            "description": "Max matches to return (1-20, default 5).",
+            "type": "integer"
+          },
+          "year_edition": {
+            "description": "Target year edition, e.g. '2026' — mismatches raise a warning.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:70b1dba7b4d9ba78f437338a07f4714857f409c105d146255ac525a6c56d9c54"
+    },
+    {
+      "name": "set_budget",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "run_cap": {
+            "description": "Agent-turn count ceiling (0 = unlimited).",
+            "type": "integer"
+          },
+          "scope": {
+            "description": "What this budget covers, e.g. '消融批次A' / 'module:experiment'.",
+            "type": "string"
+          },
+          "token_cap": {
+            "description": "Total token ceiling (0 = unlimited).",
+            "type": "integer"
+          },
+          "wall_clock_cap_s": {
+            "description": "Active compute seconds ceiling (0 = unlimited).",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "sha256": "sha256:7fbebe61921fe75b4fd5ff251bb87a07ae9cc283aa26c2d06a6ca2cebde3462d"
+    },
+    {
+      "name": "set_stage",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "stage": {
+            "description": "One of literature/design/experiment/analysis/writing/delivery; empty string clears the hint.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:8c425c7e7f63f5fecd8268d054cbe051645f8aadf96cc645e36bfb6d2cdaa60d"
+    },
+    {
+      "name": "submit_ballot",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "confidence": {
+            "description": "(optional) Self-rated certainty 0..1.",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "reason": {
+            "description": "Why you vote this way (archived, minority included).",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "verdict": {
+            "description": "Your independent judgment.",
+            "enum": [
+              "support",
+              "oppose",
+              "abstain"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:c832767fed1f680af4c5dbd81bafd76c0572d6ac20022804e1fc2572401aedac"
+    },
+    {
+      "name": "sweep_surface",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "cells": {
+            "description": "Recorded cells: [{params:{...}, metrics:{...}}, ...].",
+            "type": "array"
+          },
+          "metric": {
+            "description": "Metric key to aggregate (mean per combination).",
+            "type": "string"
+          },
+          "x_axis": {
+            "description": "Param key for the x axis.",
+            "type": "string"
+          },
+          "y_axis": {
+            "description": "Optional param key for the y axis (2-axis heat grid).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cells",
+          "x_axis",
+          "metric"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:68e64af6176c7f2559c99d594ffcf203b4c01ec16601113bbea18bed4ba939b3"
+    },
+    {
+      "name": "verify_citations",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "citations": {
+            "description": "Reference list entries to verify.",
+            "items": {
+              "properties": {
+                "authors": {
+                  "description": "Author names (family name last or 'Family, Given').",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "doi": {
+                  "type": "string"
+                },
+                "key": {
+                  "description": "Citation key used in the body (e.g. BibTeX key).",
+                  "type": "string"
+                },
+                "provenance": {
+                  "description": "For primary sources: 版本/馆藏/访谈编号 etc.",
+                  "type": "string"
+                },
+                "source_type": {
+                  "description": "primary = 一手材料 (texts/archives/interviews).",
+                  "enum": [
+                    "secondary",
+                    "primary"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "venue": {
+                  "type": "string"
+                },
+                "year": {
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "inline_keys": {
+            "description": "Citation keys actually cited in the body, for consistency check.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "citations"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:712e1fd9ee54b2c7a9e99225bede35ce19d257e4abae8cd0cac5ede514414330"
+    },
+    {
+      "name": "vote",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "criteria": {
+            "description": "(optional) What to weigh: evidence sufficiency, metric contract, contradiction resolution. Plain prose.",
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "question": {
+            "description": "The decision the panel must judge (plain prose).",
+            "type": "string"
+          },
+          "voters": {
+            "description": "2-5 teammate display names who vote independently.",
+            "items": {
+              "description": "Teammate display name",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "question",
+          "voters"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:8fbf9ca76e52f32956890b977feaefd490e9244ba12c6d168da575d021a92b7d"
+    },
+    {
+      "name": "wait",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "job_id": {
+            "description": "The id returned by run_background.",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 120,
+            "description": "Max seconds to wait this call before returning 'still running'.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:798bfe86f7859ef1818df3de3ffa227d0fa90444034523db9009167f4bbf1e10"
+    },
+    {
+      "name": "write",
+      "namespace": "mcp_tool",
+      "schema": {
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "type": "object"
+      },
+      "sha256": "sha256:76723a57adc1eca62d4f18268125550331d893ccb05dd705eb863a07af763410"
+    },
+    {
+      "name": "api",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "ApiParam": {
+            "properties": {
+              "eg": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Eg"
+              },
+              "in": {
+                "enum": [
+                  "path",
+                  "query",
+                  "header",
+                  "body"
+                ],
+                "title": "In",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": false,
+                "title": "Required",
+                "type": "boolean"
+              },
+              "type": {
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "in",
+              "type"
+            ],
+            "title": "ApiParam",
+            "type": "object"
+          },
+          "ApiPerf": {
+            "properties": {
+              "after": {
+                "title": "After",
+                "type": "string"
+              },
+              "before": {
+                "title": "Before",
+                "type": "string"
+              }
+            },
+            "required": [
+              "before",
+              "after"
+            ],
+            "title": "ApiPerf",
+            "type": "object"
+          }
+        },
+        "description": "API endpoint spec card.",
+        "properties": {
+          "desc": {
+            "title": "Desc",
+            "type": "string"
+          },
+          "kind": {
+            "const": "api",
+            "default": "api",
+            "title": "Kind",
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "params": {
+            "items": {
+              "$ref": "#/$defs/ApiParam"
+            },
+            "title": "Params",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "perf": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ApiPerf"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "method",
+          "path",
+          "desc",
+          "params"
+        ],
+        "title": "ApiPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:9b4a1e9c96495228997de268ec08daee8c76bc46d7bb2cba74ffcbd9911bd262"
+    },
+    {
+      "name": "ask-form",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "AskQuestion": {
+            "description": "One question in an ask-form.",
+            "properties": {
+              "default_value": {
+                "default": null,
+                "title": "Default Value"
+              },
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "single",
+                  "multi",
+                  "fill"
+                ],
+                "title": "Kind",
+                "type": "string"
+              },
+              "label": {
+                "title": "Label",
+                "type": "string"
+              },
+              "optional": {
+                "default": false,
+                "title": "Optional",
+                "type": "boolean"
+              },
+              "options": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Options"
+              },
+              "placeholder": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Placeholder"
+              },
+              "sub": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Sub"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "label"
+            ],
+            "title": "AskQuestion",
+            "type": "object"
+          }
+        },
+        "description": "Blocking question form (P0 schema preserved but agents don't emit).\n\nP1+: Agent emits to ask user for input mid-task.",
+        "properties": {
+          "blocking": {
+            "default": true,
+            "title": "Blocking",
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "ask-form",
+            "default": "ask-form",
+            "title": "Kind",
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/$defs/AskQuestion"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "questions"
+        ],
+        "title": "AskFormPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:3010d167d97808e78b72d6315afaf205e647efcc404b7c1d9c00efcf0e12acc3"
+    },
+    {
+      "name": "conflict",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "ConflictFile": {
+            "description": "One conflicted file inside a ConflictPayload.\n\nWhich blobs are present depends on ``ctype``: ``content`` has text markers\n+ 3-way stage blobs; ``add_add`` has no base; ``modify_delete`` has a\nmissing side and NO markers; ``binary`` is take-side only (never decoded).",
+            "properties": {
+              "base": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Base"
+              },
+              "ctype": {
+                "default": "content",
+                "enum": [
+                  "content",
+                  "add_add",
+                  "modify_delete",
+                  "rename",
+                  "binary"
+                ],
+                "title": "Ctype",
+                "type": "string"
+              },
+              "is_binary": {
+                "default": false,
+                "title": "Is Binary",
+                "type": "boolean"
+              },
+              "markers": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Markers"
+              },
+              "ours": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Ours"
+              },
+              "path": {
+                "title": "Path",
+                "type": "string"
+              },
+              "resolution": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Resolution"
+              },
+              "side": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "ours",
+                      "theirs",
+                      "delete"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Side"
+              },
+              "state": {
+                "default": "conflict",
+                "enum": [
+                  "conflict",
+                  "resolved"
+                ],
+                "title": "State",
+                "type": "string"
+              },
+              "theirs": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Theirs"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "title": "ConflictFile",
+            "type": "object"
+          }
+        },
+        "description": "Merge-conflict card: a branch that failed to auto-merge into main.\n\nFour-state machine: open → resolving → resolved | abandoned. Re-emitted\nwith the same message id to flip state in place. Resolution happens via the\nmanual ConflictResolvePane or an LLM repair turn; both re-merge for real.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "base_agents": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Base Agents",
+            "type": "array"
+          },
+          "branch": {
+            "title": "Branch",
+            "type": "string"
+          },
+          "conflict_id": {
+            "title": "Conflict Id",
+            "type": "string"
+          },
+          "conv_id": {
+            "title": "Conv Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Decided At"
+          },
+          "files": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/ConflictFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "into": {
+            "default": "main",
+            "title": "Into",
+            "type": "string"
+          },
+          "kind": {
+            "const": "conflict",
+            "default": "conflict",
+            "title": "Kind",
+            "type": "string"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resolved By"
+          },
+          "resolved_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resolved Sha"
+          },
+          "status": {
+            "default": "open",
+            "enum": [
+              "open",
+              "resolving",
+              "resolved",
+              "abandoned"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conflict_id",
+          "conv_id",
+          "branch",
+          "agent_id"
+        ],
+        "title": "ConflictPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:fb06376b2ce0884751599c2f4744a5d637367ab8788dca02f2faa85f57801d2b"
+    },
+    {
+      "name": "copy",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "CtaCopy": {
+            "properties": {
+              "primary": {
+                "title": "Primary",
+                "type": "string"
+              },
+              "secondary": {
+                "title": "Secondary",
+                "type": "string"
+              }
+            },
+            "required": [
+              "primary",
+              "secondary"
+            ],
+            "title": "CtaCopy",
+            "type": "object"
+          }
+        },
+        "description": "Copywriter output (hero variants + CTA).",
+        "properties": {
+          "cta": {
+            "$ref": "#/$defs/CtaCopy"
+          },
+          "hero": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hero",
+            "type": "array"
+          },
+          "kind": {
+            "const": "copy",
+            "default": "copy",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hero",
+          "cta"
+        ],
+        "title": "CopyPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:52e1e10e6dabd31c9290bca35dfd1e136ccd958d119b8151b4fb9d7eebab0b44"
+    },
+    {
+      "name": "diff",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "Hunk": {
+            "description": "One diff hunk.",
+            "properties": {
+              "header": {
+                "title": "Header",
+                "type": "string"
+              },
+              "lines": {
+                "items": {
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "prefixItems": [
+                    {
+                      "enum": [
+                        "add",
+                        "del",
+                        "ctx"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "title": "Lines",
+                "type": "array"
+              }
+            },
+            "required": [
+              "header",
+              "lines"
+            ],
+            "title": "Hunk",
+            "type": "object"
+          }
+        },
+        "description": "Code diff card for an applied edit or forward proposal.",
+        "properties": {
+          "additions": {
+            "title": "Additions",
+            "type": "integer"
+          },
+          "applied": {
+            "default": false,
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "applied_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Applied At"
+          },
+          "commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Commit Sha"
+          },
+          "deletions": {
+            "title": "Deletions",
+            "type": "integer"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "hunks": {
+            "items": {
+              "$ref": "#/$defs/Hunk"
+            },
+            "title": "Hunks",
+            "type": "array"
+          },
+          "kind": {
+            "const": "diff",
+            "default": "diff",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reviewers": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Reviewers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "file",
+          "additions",
+          "deletions",
+          "hunks"
+        ],
+        "title": "DiffPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:653a0edcf6a222960901dc0074a421c9e8e2353812eef74af69c743554506a90"
+    },
+    {
+      "name": "discussion",
+      "namespace": "payload_kind",
+      "schema": {
+        "description": "Round-table discussion card created only by the explicit `discuss` tool.\n\nPlain @mentions remain routing/relay signals. The UI only groups messages\nwhose payloads carry this discussion_id, so burst lanes and direct mentions\nnever get accidentally folded into a round table.",
+        "properties": {
+          "conclusion_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Conclusion Message Id"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created By"
+          },
+          "discussion_id": {
+            "title": "Discussion Id",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ended At"
+          },
+          "kind": {
+            "const": "discussion",
+            "default": "discussion",
+            "title": "Kind",
+            "type": "string"
+          },
+          "participants": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Participants",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Started At"
+          },
+          "status": {
+            "default": "preparing",
+            "enum": [
+              "preparing",
+              "running",
+              "synthesizing",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "trigger": {
+            "const": "discuss",
+            "default": "discuss",
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "discussion_id",
+          "topic"
+        ],
+        "title": "DiscussionPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:4d719bf38af09104b62a858b9f694b2875f01edd979cee32e3bf5ebb586357c3"
+    },
+    {
+      "name": "error",
+      "namespace": "payload_kind",
+      "schema": {
+        "description": "A turn- or conversation-level failure, persisted as a first-class card so\nit 回显 survives a refresh.\n\nErrors used to be live-only WS chunks (``{\"type\":\"error\"}``) that the client\nrendered transiently and never wrote back — so on reload the turn looked like\nit had silently stopped. This payload is the persisted record.\n\nDistinct from a tool-call's own ``state=\"error\"`` (one tool failed): this is\nthe WHOLE turn / routing failing — upstream 401/429/500, idle-timeout, adapter\ncrash, user abort, dispatch depth limit, or no routable contact.",
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent Id"
+          },
+          "kind": {
+            "const": "error",
+            "default": "error",
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "default": "exception",
+            "enum": [
+              "turn_failed",
+              "exception",
+              "timeout",
+              "aborted",
+              "unavailable",
+              "depth_limit",
+              "queued"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "retryable": {
+            "default": false,
+            "title": "Retryable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "ErrorPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:5560ff23e6235d95885cf923ee6e3ddb81dbe71ca3ed64945cc0b166f713bf2c"
+    },
+    {
+      "name": "file",
+      "namespace": "payload_kind",
+      "schema": {
+        "description": "Generic file attachment(PDF / docx / source / etc).\n\nP0:src is a data URL(inline) or absolute URL. P1+ moves to a real\nupload endpoint returning server-hosted URLs.",
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Caption"
+          },
+          "kind": {
+            "const": "file",
+            "default": "file",
+            "title": "Kind",
+            "type": "string"
+          },
+          "media_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Media Type"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Size Bytes"
+          },
+          "src": {
+            "title": "Src",
+            "type": "string"
+          }
+        },
+        "required": [
+          "src",
+          "name"
+        ],
+        "title": "FilePayload",
+        "type": "object"
+      },
+      "sha256": "sha256:e4ffd1b812b1d7d02770c23d86252f182c2e75fe2ff1a968e2cafd31c3c0dcc8"
+    },
+    {
+      "name": "files",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "AIDisclosure": {
+            "description": "AI-generation disclosure attached to a deliverable panel (blueprint §9).\n\n\"产品内置 AI 生成披露（导出稿件可选标注）+ 终稿人工审批关卡\". Default-on for\nmanuscript-type documents, user/coordinator opt-out. Persisted inside the\n``FilesPayload`` message → auditable; mirrored to an ``AI-DISCLOSURE.md``\nsidecar so it travels with the exported files. ``data_local`` reflects the\nlocal-first guarantee (数据不出本机).",
+            "properties": {
+              "data_local": {
+                "default": true,
+                "title": "Data Local",
+                "type": "boolean"
+              },
+              "generated_at": {
+                "default": "",
+                "title": "Generated At",
+                "type": "string"
+              },
+              "generated_by": {
+                "default": "",
+                "title": "Generated By",
+                "type": "string"
+              },
+              "human_review": {
+                "$ref": "#/$defs/HumanReviewStamp"
+              },
+              "note": {
+                "default": "",
+                "title": "Note",
+                "type": "string"
+              },
+              "opt_out": {
+                "default": false,
+                "title": "Opt Out",
+                "type": "boolean"
+              },
+              "schema_version": {
+                "default": "1.0",
+                "title": "Schema Version",
+                "type": "string"
+              },
+              "scope": {
+                "default": "AI 辅助起草（人类始终在环）",
+                "title": "Scope",
+                "type": "string"
+              }
+            },
+            "title": "AIDisclosure",
+            "type": "object"
+          },
+          "FilesPanelItem": {
+            "description": "One file inside a FilesPayload panel.",
+            "properties": {
+              "media_type": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Media Type"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "size_bytes": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Size Bytes"
+              },
+              "src": {
+                "title": "Src",
+                "type": "string"
+              }
+            },
+            "required": [
+              "src",
+              "name"
+            ],
+            "title": "FilesPanelItem",
+            "type": "object"
+          },
+          "HumanReviewStamp": {
+            "description": "The human-approval gate reference recorded on an AI disclosure.\n\nHONESTY (blueprint §13.3 trust model): the product RECORDS and RENDERS this\nstamp; it cannot verify a human truly approved. ``status`` defaults to\n``unspecified`` — the coordinator fills ``approved`` + ``ref`` from the\nG14/W9 ``ask_user`` decision (same SOP trust model as ask_user itself).",
+            "properties": {
+              "note": {
+                "default": "",
+                "title": "Note",
+                "type": "string"
+              },
+              "ref": {
+                "default": "",
+                "title": "Ref",
+                "type": "string"
+              },
+              "status": {
+                "default": "unspecified",
+                "enum": [
+                  "approved",
+                  "pending",
+                  "rejected",
+                  "unspecified"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "title": "HumanReviewStamp",
+            "type": "object"
+          },
+          "LinkItem": {
+            "description": "One external link inside a FilesPayload panel — covers both web URLs\n(e.g. a preview server, container, deployed static site) and download URLs\n(e.g. a source zip). Same panel surface as files; rendering branches on\n``kind``.",
+            "properties": {
+              "bytes": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Bytes"
+              },
+              "kind": {
+                "default": "web",
+                "enum": [
+                  "web",
+                  "download"
+                ],
+                "title": "Kind",
+                "type": "string"
+              },
+              "label": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Label"
+              },
+              "note": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Note"
+              },
+              "url": {
+                "title": "Url",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "title": "LinkItem",
+            "type": "object"
+          }
+        },
+        "description": "A panel bundling deliverables an agent presented in ONE `present` call\n(the orchestrator's hand-off). Two parallel lists — produced FILES (preview\n+ download from the sandbox) and external LINKS (a deployed URL, a download\nof a built zip). Either list may be empty; at least one entry total. Rendered\nas a single card: a one-line ``message`` to the user + the entry list.",
+        "properties": {
+          "ai_disclosure": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AIDisclosure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "files": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/FilesPanelItem"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "kind": {
+            "const": "files",
+            "default": "files",
+            "title": "Kind",
+            "type": "string"
+          },
+          "links": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/LinkItem"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          }
+        },
+        "title": "FilesPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:e2e77c215ac9b3830c59fa93fb1d0a3add740c398a950576c6c8b8bcad7bcf82"
+    },
+    {
+      "name": "image",
+      "namespace": "payload_kind",
+      "schema": {
+        "description": "Image attachment in a message.\n\nP0: inline data URLs (small images pasted from clipboard / file picker).\nP1+: switch to a server-hosted upload endpoint returning short URLs.",
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Caption"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
+          },
+          "kind": {
+            "const": "image",
+            "default": "image",
+            "title": "Kind",
+            "type": "string"
+          },
+          "media_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Media Type"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          },
+          "src": {
+            "title": "Src",
+            "type": "string"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width"
+          }
+        },
+        "required": [
+          "src"
+        ],
+        "title": "ImagePayload",
+        "type": "object"
+      },
+      "sha256": "sha256:04ba216eff77b3cf4e9bbc7ca34a1010bf878edc68fa616d030e464b02851944"
+    },
+    {
+      "name": "logs",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "LogLine": {
+            "properties": {
+              "level": {
+                "enum": [
+                  "INFO",
+                  "WARN",
+                  "ERROR",
+                  "DEBUG"
+                ],
+                "title": "Level",
+                "type": "string"
+              },
+              "text": {
+                "title": "Text",
+                "type": "string"
+              },
+              "tm": {
+                "title": "Tm",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tm",
+              "level",
+              "text"
+            ],
+            "title": "LogLine",
+            "type": "object"
+          }
+        },
+        "description": "Service logs card (live tail).",
+        "properties": {
+          "kind": {
+            "const": "logs",
+            "default": "logs",
+            "title": "Kind",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/$defs/LogLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "lines"
+        ],
+        "title": "LogsPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:5e1557a2451ad095120c86c4b929db3762377097a329d82c56e98ec180b1d136"
+    },
+    {
+      "name": "metrics",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "Stat": {
+            "description": "One metric in MetricsPayload.",
+            "properties": {
+              "color": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Color"
+              },
+              "label": {
+                "title": "Label",
+                "type": "string"
+              },
+              "trend": {
+                "default": "flat",
+                "enum": [
+                  "up",
+                  "down",
+                  "flat"
+                ],
+                "title": "Trend",
+                "type": "string"
+              },
+              "value": {
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "title": "Stat",
+            "type": "object"
+          }
+        },
+        "description": "Metrics + sparkline card.",
+        "properties": {
+          "kind": {
+            "const": "metrics",
+            "default": "metrics",
+            "title": "Kind",
+            "type": "string"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "sparkline": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Sparkline",
+            "type": "array"
+          },
+          "stats": {
+            "items": {
+              "$ref": "#/$defs/Stat"
+            },
+            "title": "Stats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "service",
+          "stats",
+          "sparkline"
+        ],
+        "title": "MetricsPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:5a8625cbf58e3b6a6651357a7f76e93edee9d1b09da68cc5eb9459b1b68bca74"
+    },
+    {
+      "name": "reasoning",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "MentionInline": {
+            "description": "@-mention chip in inline text.",
+            "properties": {
+              "m": {
+                "title": "M",
+                "type": "string"
+              },
+              "type": {
+                "const": "mention",
+                "default": "mention",
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "m"
+            ],
+            "title": "MentionInline",
+            "type": "object"
+          },
+          "TextBlock": {
+            "description": "A paragraph in TextPayload.body.",
+            "properties": {
+              "c": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/TextSegment"
+                        },
+                        {
+                          "$ref": "#/$defs/MentionInline"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  }
+                ],
+                "title": "C"
+              },
+              "t": {
+                "const": "p",
+                "default": "p",
+                "title": "T",
+                "type": "string"
+              }
+            },
+            "required": [
+              "c"
+            ],
+            "title": "TextBlock",
+            "type": "object"
+          },
+          "TextSegment": {
+            "description": "Plain text segment.",
+            "properties": {
+              "text": {
+                "title": "Text",
+                "type": "string"
+              },
+              "type": {
+                "const": "text",
+                "default": "text",
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "title": "TextSegment",
+            "type": "object"
+          }
+        },
+        "description": "Model's internal thinking / reasoning (Claude thinking, Codex reasoning,\nOpenCode agent_thought). Streamed live, then folded away in the UI — shown\nagain only on user click, and visually de-emphasized. Same body shape as\ntext so it reuses the streaming + persistence path.",
+        "properties": {
+          "body": {
+            "items": {
+              "$ref": "#/$defs/TextBlock"
+            },
+            "title": "Body",
+            "type": "array"
+          },
+          "kind": {
+            "const": "reasoning",
+            "default": "reasoning",
+            "title": "Kind",
+            "type": "string"
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seconds"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "ReasoningPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:34d856baf565eb8fa4ddb61495cc53f3de4b66cfb6c44235f930cf6ab707086c"
+    },
+    {
+      "name": "schema",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "SchemaField": {
+            "properties": {
+              "key": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Key"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "null": {
+                "default": true,
+                "title": "Null",
+                "type": "boolean"
+              },
+              "type": {
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ],
+            "title": "SchemaField",
+            "type": "object"
+          },
+          "SchemaIndex": {
+            "properties": {
+              "cols": {
+                "title": "Cols",
+                "type": "string"
+              },
+              "existing": {
+                "default": true,
+                "title": "Existing",
+                "type": "boolean"
+              },
+              "kind": {
+                "default": "btree",
+                "enum": [
+                  "btree",
+                  "hash",
+                  "gin",
+                  "gist"
+                ],
+                "title": "Kind",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "note": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Note"
+              },
+              "recommend": {
+                "default": false,
+                "title": "Recommend",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "cols"
+            ],
+            "title": "SchemaIndex",
+            "type": "object"
+          }
+        },
+        "description": "DB schema + index recommendation card.",
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/$defs/SchemaField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "indexes": {
+            "items": {
+              "$ref": "#/$defs/SchemaIndex"
+            },
+            "title": "Indexes",
+            "type": "array"
+          },
+          "kind": {
+            "const": "schema",
+            "default": "schema",
+            "title": "Kind",
+            "type": "string"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "fields",
+          "indexes"
+        ],
+        "title": "SchemaPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:dc0e5e4d2081d547e281d21efd7e1b9eac054d449edd0fc8190a24541cfc992b"
+    },
+    {
+      "name": "sql",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "ExplainRow": {
+            "properties": {
+              "cost": {
+                "title": "Cost",
+                "type": "string"
+              },
+              "hot": {
+                "default": false,
+                "title": "Hot",
+                "type": "boolean"
+              },
+              "node": {
+                "title": "Node",
+                "type": "string"
+              },
+              "rows": {
+                "title": "Rows",
+                "type": "integer"
+              },
+              "why": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Why"
+              }
+            },
+            "required": [
+              "node",
+              "cost",
+              "rows"
+            ],
+            "title": "ExplainRow",
+            "type": "object"
+          },
+          "SqlStats": {
+            "properties": {
+              "avg_ms": {
+                "title": "Avg Ms",
+                "type": "integer"
+              },
+              "calls": {
+                "title": "Calls",
+                "type": "string"
+              },
+              "p99_ms": {
+                "title": "P99 Ms",
+                "type": "integer"
+              },
+              "rows": {
+                "title": "Rows",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rows",
+              "calls",
+              "avg_ms",
+              "p99_ms"
+            ],
+            "title": "SqlStats",
+            "type": "object"
+          }
+        },
+        "description": "SQL slow-query analysis card.",
+        "properties": {
+          "diagnosis": {
+            "title": "Diagnosis",
+            "type": "string"
+          },
+          "explain": {
+            "items": {
+              "$ref": "#/$defs/ExplainRow"
+            },
+            "title": "Explain",
+            "type": "array"
+          },
+          "kind": {
+            "const": "sql",
+            "default": "sql",
+            "title": "Kind",
+            "type": "string"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/$defs/SqlStats"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "query",
+          "stats",
+          "explain",
+          "diagnosis"
+        ],
+        "title": "SqlPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:0e66261fb29efcac828abe53525f02401bc11cc368748ed2caca79b9dd91dc99"
+    },
+    {
+      "name": "swatches",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "Swatch": {
+            "description": "A color swatch.",
+            "properties": {
+              "hex": {
+                "title": "Hex",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              }
+            },
+            "required": [
+              "hex",
+              "name"
+            ],
+            "title": "Swatch",
+            "type": "object"
+          }
+        },
+        "description": "Color palette card.",
+        "properties": {
+          "kind": {
+            "const": "swatches",
+            "default": "swatches",
+            "title": "Kind",
+            "type": "string"
+          },
+          "swatches": {
+            "items": {
+              "$ref": "#/$defs/Swatch"
+            },
+            "title": "Swatches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "swatches"
+        ],
+        "title": "SwatchesPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:e67e8c3c6e1ab3a1d79de49da18206795d53113f7ea695b1f9934657c1e8f1d7"
+    },
+    {
+      "name": "tasks",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "TaskItem": {
+            "description": "One task in the orchestrator's task board.",
+            "properties": {
+              "agent": {
+                "title": "Agent",
+                "type": "string"
+              },
+              "context_refs": {
+                "default": [],
+                "items": {
+                  "type": "string"
+                },
+                "title": "Context Refs",
+                "type": "array"
+              },
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "label": {
+                "title": "Label",
+                "type": "string"
+              },
+              "note": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Note"
+              },
+              "retry_count": {
+                "default": 0,
+                "title": "Retry Count",
+                "type": "integer"
+              },
+              "state": {
+                "default": "pending",
+                "enum": [
+                  "pending",
+                  "run",
+                  "done",
+                  "failed"
+                ],
+                "title": "State",
+                "type": "string"
+              }
+            },
+            "required": [
+              "agent",
+              "label"
+            ],
+            "title": "TaskItem",
+            "type": "object"
+          }
+        },
+        "description": "Orchestrator task board card.",
+        "properties": {
+          "kind": {
+            "const": "tasks",
+            "default": "tasks",
+            "title": "Kind",
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/$defs/TaskItem"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "tasks"
+        ],
+        "title": "TasksPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:b79079cb80f031a8def7dd9083640f7598992ef5c9c1f10f93bd04420aeadfb3"
+    },
+    {
+      "name": "terminal",
+      "namespace": "payload_kind",
+      "schema": {
+        "description": "Live terminal card — streamed stdout/stderr of a `bash` tool run. Updated\nin place (same message id) as output arrives; ``running`` flips to False and\n``exit_code`` is set when the command finishes.",
+        "properties": {
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exit Code"
+          },
+          "kind": {
+            "const": "terminal",
+            "default": "terminal",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Label"
+          },
+          "mode": {
+            "default": "blocking",
+            "enum": [
+              "blocking",
+              "background"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "output": {
+            "default": "",
+            "title": "Output",
+            "type": "string"
+          },
+          "output_bytes": {
+            "default": 0,
+            "title": "Output Bytes",
+            "type": "integer"
+          },
+          "pgid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pgid"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pid"
+          },
+          "process_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Process Id"
+          },
+          "running": {
+            "default": true,
+            "title": "Running",
+            "type": "boolean"
+          },
+          "spill_files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Spill Files",
+            "type": "array"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "title": "TerminalPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:7fc1f1903116168ed1338a2d0fb25076a8dfd3397367b68216dd50b0fe2c8370"
+    },
+    {
+      "name": "text",
+      "namespace": "payload_kind",
+      "schema": {
+        "$defs": {
+          "MentionInline": {
+            "description": "@-mention chip in inline text.",
+            "properties": {
+              "m": {
+                "title": "M",
+                "type": "string"
+              },
+              "type": {
+                "const": "mention",
+                "default": "mention",
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "m"
+            ],
+            "title": "MentionInline",
+            "type": "object"
+          },
+          "TextBlock": {
+            "description": "A paragraph in TextPayload.body.",
+            "properties": {
+              "c": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/$defs/TextSegment"
+                        },
+                        {
+                          "$ref": "#/$defs/MentionInline"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  }
+                ],
+                "title": "C"
+              },
+              "t": {
+                "const": "p",
+                "default": "p",
+                "title": "T",
+                "type": "string"
+              }
+            },
+            "required": [
+              "c"
+            ],
+            "title": "TextBlock",
+            "type": "object"
+          },
+          "TextSegment": {
+            "description": "Plain text segment.",
+            "properties": {
+              "text": {
+                "title": "Text",
+                "type": "string"
+              },
+              "type": {
+                "const": "text",
+                "default": "text",
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "title": "TextSegment",
+            "type": "object"
+          }
+        },
+        "description": "Plain text message with mentions.",
+        "properties": {
+          "body": {
+            "items": {
+              "$ref": "#/$defs/TextBlock"
+            },
+            "title": "Body",
+            "type": "array"
+          },
+          "kind": {
+            "const": "text",
+            "default": "text",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "TextPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:40008758e0e0b09d09d7da4221e344b5acb757cf71fcefd482a3cf993d20230f"
+    },
+    {
+      "name": "tool-call",
+      "namespace": "payload_kind",
+      "schema": {
+        "description": "Generic tool-call card — universal renderer for any agent tool invocation.\n\nReplaces TypingPayload for actual tool use (typing is now only used as\na pure typing indicator, no tool name). The state machine:\n    pending → running → completed | error\n\nUI: collapsed by default;header shows name + truncated arg preview + status.\nClick to expand: full input JSON + output preview + duration.",
+        "properties": {
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Duration Ms"
+          },
+          "execution_surface": {
+            "anyOf": [
+              {
+                "enum": [
+                  "polynoia-mcp",
+                  "harness-native"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Execution Surface"
+          },
+          "input": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Input",
+            "type": "object"
+          },
+          "input_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Input Preview"
+          },
+          "is_error": {
+            "default": false,
+            "title": "Is Error",
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "tool-call",
+            "default": "tool-call",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "output": {
+            "default": null,
+            "title": "Output"
+          },
+          "output_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Output Text"
+          },
+          "state": {
+            "default": "running",
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Summary"
+          },
+          "tool_call_id": {
+            "title": "Tool Call Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_call_id",
+          "name"
+        ],
+        "title": "ToolCallPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:359a9aaaf58ecd8afe01dc4a7caf3698d9b77e1ec9abf85ebef7aa70d07fe825"
+    },
+    {
+      "name": "typing",
+      "namespace": "payload_kind",
+      "schema": {
+        "description": "Typing indicator (agent is generating).",
+        "properties": {
+          "kind": {
+            "const": "typing",
+            "default": "typing",
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          }
+        },
+        "title": "TypingPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:b93600667a2086ec1b25e21977818331f45953ee7bbb8fa408e09b5b22c5ef0a"
+    },
+    {
+      "name": "web",
+      "namespace": "payload_kind",
+      "schema": {
+        "description": "Web preview card (links to right-pane iframe).",
+        "properties": {
+          "deployed": {
+            "default": false,
+            "title": "Deployed",
+            "type": "boolean"
+          },
+          "file_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "File Path"
+          },
+          "kind": {
+            "const": "web",
+            "default": "web",
+            "title": "Kind",
+            "type": "string"
+          },
+          "preview_kind": {
+            "default": "url",
+            "enum": [
+              "url",
+              "static",
+              "bundle",
+              "fullstack"
+            ],
+            "title": "Preview Kind",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url"
+        ],
+        "title": "WebPayload",
+        "type": "object"
+      },
+      "sha256": "sha256:3bca1c20a02c4b51ad413b9388da13ff792629959c26e1180ce069d7fdc0f30c"
+    }
+  ],
+  "schema": "polynoia.contracts/v1",
+  "sha256": "sha256:1da4fb5666d0d4cb167ff54910be600bf46dc41af11fbf059be97c379cb734ed",
+  "version": 1
+}

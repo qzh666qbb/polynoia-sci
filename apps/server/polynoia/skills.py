@@ -349,6 +349,18 @@ def _install_one(skill_dir: Path, *, fallback_name: str) -> dict:
     dest = settings.skills_dir / name
     # Validate the source before replacing an existing installed package.
     _validate_skill_package(skill_dir)
+    # LingFrame P0-2 (ApiOverrideVerifier analog): reject a package whose manifest
+    # declares a platform-reserved payload kind — install-time contract forgery.
+    # Additive: a manifest with no ``kinds`` claim (every existing skill) passes.
+    from polynoia import contracts
+
+    manifest = _sm.load_skill_manifest(skill_dir)
+    if manifest is not None:
+        reserved = contracts.reserved_kind_violations(manifest.kinds)
+        if reserved:
+            raise ValueError(
+                f"skill declares platform-reserved payload kind(s): {', '.join(reserved)}"
+            )
     if dest.exists():
         shutil.rmtree(dest, ignore_errors=True)
     _copy_validated_skill_package(skill_dir, dest)

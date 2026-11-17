@@ -35,6 +35,7 @@ lives in an **optional** `skill.json` beside it.
 | `entry` | string | yes | Safe **relative** path inside the package (see §5). |
 | `description` | string | no | Free text. |
 | `permissions` | string[] | no | Tool names the skill **declares intent** to use. Not a grant. |
+| `kinds` | string[] | no | Payload kinds the skill **declares it introduces**. Must not collide with a platform-reserved kind (rejected at install — see §5). Additive: omitted when empty, so existing manifests' hashes/signatures are unchanged. |
 | `research` | object | no | Capability declaration (see §3). |
 | `signature` | object | no | Ed25519 signature block (see §4). |
 
@@ -117,6 +118,14 @@ Trust list: `settings.trusted_skill_signing_keys` (env
   component, no drive letter, no backslash.
 - An invalid manifest **fails closed** (`parse_manifest → None`); it is never coerced
   into a half-trusted package.
+- **Reserved-kind guard** (LingFrame P0-2, [`contracts.py`](../../apps/server/polynoia/contracts.py)):
+  a package whose `kinds` claim collides with a platform-reserved payload kind (the
+  frozen `MessagePayload` union — `text` / `tasks` / `diff` / …) is **rejected at
+  install** (`install_skill → ValueError`). This is the `ApiOverrideVerifier` analog:
+  a skill may introduce a *new* kind, never forge/override a platform-owned one. The
+  platform's MCP tool schemas + payload kinds are aggregated into one canonical
+  snapshot, frozen at startup (`ensureMutable`), and diffed against a committed
+  baseline in CI — a breaking change requires a version bump **and** a migration note.
 
 ### ZIP import ([`skill_package.py`](../../apps/server/polynoia/governance/skill_package.py))
 

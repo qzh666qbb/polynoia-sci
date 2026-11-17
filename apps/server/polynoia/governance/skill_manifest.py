@@ -129,6 +129,7 @@ class SkillManifest:
     entry: str
     description: str = ""
     permissions: tuple[str, ...] = ()
+    kinds: tuple[str, ...] = ()
     research: ResearchMeta | None = None
     signature: Signature | None = None
     schema: str = MANIFEST_SCHEMA
@@ -143,6 +144,10 @@ class SkillManifest:
             "description": self.description,
             "permissions": list(self.permissions),
         }
+        # Additive optional field — omitted when empty so every existing manifest's
+        # canonical hash (and thus its signature) is unchanged (LingFrame P0-2).
+        if self.kinds:
+            out["kinds"] = list(self.kinds)
         if self.research is not None:
             out["research"] = self.research.as_dict()
         if self.signature is not None:
@@ -216,6 +221,11 @@ def validate_manifest(obj: Any) -> list[str]:
         not isinstance(perms, list) or not all(isinstance(p, str) for p in perms)
     ):
         issues.append("permissions must be a list of tool-name strings")
+    kinds = obj.get("kinds")
+    if kinds is not None and (
+        not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds)
+    ):
+        issues.append("kinds must be a list of payload-kind strings")
     research = obj.get("research")
     if research is not None:
         if not isinstance(research, dict):
@@ -247,6 +257,7 @@ def parse_manifest(obj: Any) -> SkillManifest | None:
         entry=str(obj["entry"]),
         description=str(obj.get("description") or ""),
         permissions=tuple(str(p) for p in perms),
+        kinds=tuple(str(k) for k in (obj.get("kinds") or [])),
         research=_parse_research(obj.get("research")),
         signature=_parse_signature(obj.get("signature")),
     )
