@@ -208,6 +208,43 @@ class TraceAdapter:
         facts.sort(key=lambda f: (f.runtime_seq, f.kind, f.branch_id or ""))
         return facts
 
+    async def causation_map(self, run_id: str) -> dict[str, str | None]:
+        """Structural parent links for a Run lineage: event_id -> causation_event_id.
+
+        Read-only and content-free (P0-1): the trace view uses this ONLY to draw
+        causal edges between already-governed frames, never to expose a payload.
+        Scoped exactly like ``collect_run`` so a foreign Run's events never enter.
+        ``causation_event_id`` is a recorded structural id (already exposed by the
+        U2 Inspector), not sensitive content; absent links stay None (gap-healed).
+        """
+        async with db_module.SessionLocal() as session:
+            run = await session.get(RuntimeRunRow, run_id)
+            if run is None:
+                return {}
+            events = list(
+                (
+                    await session.scalars(
+                        select(RuntimeEventRow)
+                        .where(RuntimeEventRow.conv_id == run.conv_id)
+                        .order_by(RuntimeEventRow.global_seq)
+                    )
+                ).all()
+            )
+        branch_ids = {
+            e.payload.get("branch_id")
+            for e in events
+            if e.event_type == "runtime.branch_created" and e.correlation_id == run.root_run_id
+        }
+        branch_ids.discard(None)
+        out: dict[str, str | None] = {}
+        for event in events:
+            if event.correlation_id != run.root_run_id:
+                continue
+            if event.aggregate_id != run_id and event.aggregate_id not in branch_ids:
+                continue
+            out[event.id] = event.causation_event_id
+        return out
+
     def _event_fact(self, event: RuntimeEventRow, run: RuntimeRunRow) -> TraceFact | None:
         if event.event_type in _SKIP_EVENTS:
             return None

@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from polynoia.governance.principals import DEFAULT_LOCAL_HUMAN_PRINCIPAL_ID
+from polynoia.governance.types import Role, ScopeType
 from polynoia.mediation import inspector
 from polynoia.mediation.guidance import (
     GUIDANCE,
@@ -37,6 +38,7 @@ from polynoia.mediation.intervention import (
     intervention_summary,
 )
 from polynoia.mediation.observe import OBSERVE
+from polynoia.mediation.projector import LEVEL_GOVERNED_DETAIL, PROJECTOR
 from polynoia.mediation.session import SESSIONS
 from polynoia.runtime.coordinator import COORDINATOR
 from polynoia.settings import settings
@@ -92,6 +94,108 @@ async def get_session_utterances(session_id: str):
 async def get_run_mediation_overview(run_id: str):
     """One Run's full shadow mediation picture (read-only)."""
     return await inspector.get_overview(run_id)
+
+
+# ── P0-1: execution-level waterfall + causal DAG over the governed Trace ──
+
+
+async def _ensure_trace_projection(
+    conv_id: str, run_id: str, *, level: str | None, branch_id: str | None
+) -> bool:
+    """Read-or-create an authorized projection for the local human (P0-1).
+
+    Mirrors the shadow orchestrator: open the idempotent assist session, then
+    project the Run with the local single-user owner role. POLICY decides the
+    ceiling; ``level`` only requests a narrower view (monotonic narrowing). Returns
+    False when mediation is disabled or the Run is unknown — never fabricates data.
+    """
+    run = await COORDINATOR.get_run(run_id)
+    if run is None:
+        return False
+    sess = await SESSIONS.open(
+        conv_id=conv_id,
+        root_run_lineage_id=run.root_run_id or run_id,
+        active_run_id=run_id,
+        mode="assist",
+    )
+    if sess is None:
+        return False
+    await PROJECTOR.project_run(
+        sess.id,
+        run_id,
+        branch_id=branch_id,
+        roles=[
+            Role(
+                principal_id=DEFAULT_LOCAL_HUMAN_PRINCIPAL_ID,
+                scope_type=ScopeType.CONVERSATION,
+                scope_id=conv_id,
+                role="owner",
+            )
+        ],
+        requested_level=level or LEVEL_GOVERNED_DETAIL,
+    )
+    return True
+
+
+@router.get("/api/mediation/runs/{run_id}/waterfall")
+async def get_run_waterfall(
+    run_id: str,
+    branch_id: str | None = None,
+    through_seq: int | None = None,
+    level: str | None = None,
+):
+    """Execution-level waterfall + causal DAG for a Run (P0-1, read-or-create).
+
+    Ensures an authorized projection, then maps the GOVERNED frames into spans +
+    edges. ``projection_level`` caps every visible field; causation-missing edges
+    are gap-healed (dashed, low), never drawn as solid declared edges.
+    """
+    run = await COORDINATOR.get_run(run_id)
+    if run is None:
+        raise HTTPException(404, "run not found")
+    ok = await _ensure_trace_projection(
+        run.conv_id, run_id, level=level, branch_id=branch_id
+    )
+    if not ok:
+        return {
+            "run_id": run_id,
+            "conv_id": run.conv_id,
+            "mediation_enabled": settings.mediator_shadow_enabled,
+            "spans": [],
+            "edges": [],
+            "lanes": [],
+            "stats": {"frame_count": 0, "span_count": 0},
+        }
+    return await inspector.get_trace_view(run_id, branch_id=branch_id, through_seq=through_seq)
+
+
+@router.get("/api/conversations/{conv_id}/trace-view")
+async def get_conversation_trace_view(
+    conv_id: str, branch_id: str | None = None, level: str | None = None
+):
+    """The conv's latest Run waterfall + causal DAG for the UI panel (P0-1).
+
+    The frontend tracks conv ids, not run ids, so this resolves the latest Run
+    server-side (like the mediation picture) and idempotently ensures a projection.
+    Empty view when there is no Run yet or mediation is disabled — never fabricated.
+    """
+    base: dict[str, Any] = {
+        "conv_id": conv_id,
+        "run_id": None,
+        "mediation_enabled": settings.mediator_shadow_enabled,
+        "spans": [],
+        "edges": [],
+        "lanes": [],
+        "stats": {"frame_count": 0, "span_count": 0},
+    }
+    runs = await COORDINATOR.list_runs(conv_id)
+    if not runs:
+        return base
+    run_id = runs[-1].id  # list_runs is ordered by created_at ascending
+    ok = await _ensure_trace_projection(conv_id, run_id, level=level, branch_id=branch_id)
+    if not ok:
+        return {**base, "run_id": run_id}
+    return await inspector.get_trace_view(run_id, branch_id=branch_id)
 
 
 # ── U6 writes: mediator-session lifecycle + mute (§20.4, §21.6, §30 U6) ──

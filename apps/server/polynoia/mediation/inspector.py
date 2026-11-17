@@ -14,8 +14,10 @@ from typing import Any
 
 from sqlalchemy import select
 
+from polynoia.mediation.adapter import ADAPTER
 from polynoia.mediation.checkpoint import DETECTOR
 from polynoia.mediation.projector import PROJECTOR
+from polynoia.runtime.trace_view import build_trace_view
 from polynoia.storage import db as db_module
 from polynoia.storage.models import (
     EvidenceBundleRow,
@@ -138,6 +140,23 @@ async def get_trace(
         "projections": await list_projections(run_id),
         "frames": await PROJECTOR.list_frames(run_id, branch_id=branch_id, through_seq=through_seq),
     }
+
+
+async def get_trace_view(
+    run_id: str, *, branch_id: str | None = None, through_seq: int | None = None
+) -> dict[str, Any]:
+    """Execution-level waterfall + causal DAG over the GOVERNED frames (P0-1).
+
+    Read-only: consumes the level-narrowed TraceFrames (never the raw ledger) and
+    a content-free structural causation map, then maps them via the pure
+    ``runtime.trace_view``. The projection_level decided by policy caps every
+    visible field — at ``status`` level labels/refs are stripped, so no causal edge
+    resolves and nothing governed leaks. Does NOT trigger projection; the route
+    ensures an authorized projection first (§4.2 事实与展示分离).
+    """
+    frames = await PROJECTOR.list_frames(run_id, branch_id=branch_id, through_seq=through_seq)
+    causation = await ADAPTER.causation_map(run_id)
+    return build_trace_view(frames, causation=causation)
 
 
 async def list_evidence(run_id: str) -> list[dict[str, Any]]:
