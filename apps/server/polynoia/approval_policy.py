@@ -27,7 +27,7 @@ _COLLABORATION = {
     "report", "ask_user", "request_project_access", "present", "search_literature",
     "set_stage", "vote", "submit_ballot", "record_run",
 }
-_READ_TOOLS = {"read", "grep", "glob", "wait", "check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "diff_traces", "check_units", "search_benchmarks"}
+_READ_TOOLS = {"read", "grep", "glob", "wait", "check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "diff_traces", "generate_repro_script", "check_units", "search_benchmarks"}
 _SENSITIVE_NAMES = {
     ".git", ".polynoia", ".ssh", ".aws", ".config", ".claude", ".codex",
     ".opencode", "credentials.json", "id_rsa", "id_ed25519", "AGENTS.md", "CLAUDE.md",
@@ -216,7 +216,7 @@ _READ_ONLY_TOOLS = frozenset(
     {
         "read", "grep", "glob", "wait", "recall", "check_metrics",
         "check_data_quality", "infer_schema", "run_etl", "check_figure", "search_benchmarks", "search_literature",
-        "plan_sweep", "diff_runs", "sweep_surface", "diff_traces", "check_units",
+        "plan_sweep", "diff_runs", "sweep_surface", "diff_traces", "generate_repro_script", "check_units",
         "verify_citations", "search_papers", "get_budget", "search_templates",
         "get_template",
     }

@@ -47,8 +47,9 @@ LITERATURE = {"search_literature", "verify_citations", "search_papers"}
 # Read-only experiment validation (metric contract + data quality + schema
 # inference + auditable ETL + figure submission precheck + parameter-sweep
 # planning / A/B diff / mean response surface + event-level trace differential
-# + unit dimensional check) rides every builder tier (incl. workers).
-METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "diff_traces", "check_units"}
+# + unit dimensional check + deterministic-repro script generation) rides every
+# builder tier (incl. workers).
+METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "diff_traces", "check_units", "generate_repro_script"}
 # Read-only benchmark-task catalog — selection advice for everyone.
 BENCH = {"search_benchmarks"}
 # WRITE the structured experiment ledger (record_run) — a benign platform-internal
@@ -383,6 +384,23 @@ def test_diff_traces_is_read_only_all_tiers():
     assert holders == {"orchestrator", "generalist", "group_member"}
     assert "diff_traces" not in DANGEROUS
     assert TOOL_REGISTRY["diff_traces"].is_concurrent_safe is True
+
+
+def test_generate_repro_script_is_read_only_all_tiers():
+    """generate_repro_script (NodeVerdict P1-2) is a PURE trace→script generator: it
+    selects/classifies recorded events and renders a Python replay scaffold as a
+    STRING. It never writes a file and never spawns a subprocess — the generated
+    artifact is dry-by-default, and both the in-process compile smoke and the
+    optional --check / --execute host runs are the CALLER's job under approval-
+    governed bash, NOT this tool's. So it takes no side effect, rides all three
+    tiers, and is concurrency-safe. Pin the holder set + read-only flag so a
+    refactor cannot quietly restrict it to coordinators or leak it into a write
+    bucket. It is COMPLEMENTARY to repro_lock (which freezes inputs+contract and
+    tolerance-compares, never generating a script) — not a duplicate."""
+    holders = {role for role in ROLE_TOOLS if "generate_repro_script" in ROLE_TOOLS[role]}
+    assert holders == {"orchestrator", "generalist", "group_member"}
+    assert "generate_repro_script" not in DANGEROUS
+    assert TOOL_REGISTRY["generate_repro_script"].is_concurrent_safe is True
 
 
 def test_record_run_rides_all_tiers_but_is_not_dangerous():

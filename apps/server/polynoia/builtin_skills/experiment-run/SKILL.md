@@ -92,6 +92,16 @@ params（配置） | seed | metrics（指标结果，契约全指标） | parent
 - **聚合与对比（诚实）**：跑完用 `sweep_surface(cells, x_axis, metric[, y_axis])` 产 `analysis/sweep-surface-<name>.json`——**已采样组合的均值折线/热力，非拟合曲面**，未采样组合不插值、非数值指标跳过（n_skipped 如实报）。两个 run 的差异用 `diff_runs(a, b)`——**键集结构差异非统计显著性**，数值变了≠效果成立，收敛判定仍走 G11 由人裁决。
 - **事件级差分（diff_traces）**：要回答「候选比基线慢在哪一步、多了哪类调用、错误从哪引入」，用 `diff_traces(baseline, candidate)`（只读：事件序列带限对齐 + 噪声掩码 + 结构分叉 + severity）。**默认只报结构变化**——LLM 值抖动非回归（`structural_only=false` 才报，是人选）；`ambiguous` 就是 ambiguous 不强行归因；blame 置信度是推断封顶 0.95 非事实；similarity 是归一化编辑距离比非统计显著性；带宽溢出尾部转 gap 如实标记（有损非静默）。产 `analysis/trace-diff-<name>.json` 供 Trace 差分面板。severity 阈值是 metric_contract 的可选**建议**字段（`regression.max_severity` + 人类 `decision_ref`），**永不 gate 判定**，是否采纳由人裁决。与 `diff_runs`（指标/参数键集）互补：一个比执行过程，一个比结果面。
 
+## 复现脚本生成（repro script）
+
+确定性 run 跑完后，可把该 run 的执行轨迹（与 `diff_traces` 同形态的事件列表：kind/event_type、payload/facts、occurred_at/t_ms、duration_ms）交给 **`generate_repro_script(events, run_id=…)`**（只读纯生成器：渲染脚本文本，自身不写文件、不起子进程），产一份可运行的 Python 复现脚手架。
+
+- **落盘 + smoke run（审批管辖）**：把返回的 `script` 存为 `analysis/repro-<run_id>.py`，再经 `bash`（审批策略管辖）跑返回的 `smoke_command`（`python analysis/repro-<run_id>.py --check`）验证**可运行性**。工具已做进程内 `compile()` 语法冒烟（`compile_ok`）；`--check` 宿主冒烟更深一层，抓 NameError/import 等运行期缺陷。**先 smoke 通过，再谈重跑**——不重蹈「脚本看着像代码却从未真跑过」的覆辙。
+- **默认 dry，--execute 才重跑**：脚本无参数 / `--check` 只走步骤、渲染上下文与相对时序，**不执行任何命令**；`--execute` 是人的显式选择，才经 subprocess 重跑确定性 compute。`--check` 压过 `--execute`（冒烟永不跑计算）。
+- **诚实三类步骤**：`compute`（payload 带可执行 command/code 且确定性）才在 `--execute` 下重跑；`replay`（LLM 步骤或标 non_deterministic）以**录制输出回放占位并显式标 non-deterministic，永不重执行**（即便带 command 也已被剥离）；`context`（无可执行 payload 的纯生命周期）只回放录制上下文/时序。**只复现确定性计算，非位级复现**；时间用相对首事件偏移（`t - origin`）非原始 epoch。
+- **选择与截断（有损非静默）**：慢操作优先 + 时间尾部保留（cap `max_events` 默认 2000），`dropped`/`truncated` 如实报；上下文截断 12 键 / 每值 500 字 / 每对象 2000 字，防病态轨迹撑爆产物。
+- **落账 + 边界**：把 `analysis/repro-<run_id>.py` 作为 outputs ref 调 `record_run` 落账。**指标复现判定归 `repro_lock` 的容差比对，不归本脚本**——本脚本产可执行产物，`repro_lock` 冻输入+契约，二者互补不重复。smoke 验证的是可运行性，不是「实验数字复现了」。
+
 ## 五个直觉关卡（ask_user 问题卡，无超时）
 
 卡片结构：背景一句话 + 选项（各附证据：run_id/日志路径）+ 自由输入框（"你的判断"）。直觉类关卡**只备选项与证据，不预设推荐答案，不代判**。每次裁决 `remember(kind=decision)` 留痕（关卡 ID + 人的选择 + 理由）。

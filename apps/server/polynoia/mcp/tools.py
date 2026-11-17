@@ -2906,6 +2906,82 @@ class _DiffTracesTool(_ToolBase):
         return res.unwrap().to_dict()
 
 
+class _GenerateReproScriptTool(_ToolBase):
+    name = "generate_repro_script"
+    is_concurrent_safe = True  # read-only pure generator; renders a script, never executes
+    description = (
+        "Generate a runnable Python repro scaffold from an execution trace (read-only; "
+        "this RENDERS a script artifact, it does not run one). events is a list of event "
+        "objects (kind/event_type, payload/facts, occurred_at/t_ms, duration_ms). It "
+        "selects the slowest operations first + fills the temporal tail (cap max_events, "
+        "default 2000), truncates context (12 keys / 500 chars per value / 2000 per "
+        "object), and emits ONE valid Python 3 module with offsets RELATIVE to the first "
+        "event (never raw epoch ms). Each step is classified: compute (payload carries an "
+        "executable command/code AND is deterministic) is re-run only under --execute; "
+        "replay (an LLM step or anything marked non_deterministic) becomes a recorded-output "
+        "placeholder NEVER re-executed; context (no executable payload) replays recorded "
+        "context/timing only. HONEST: this reproduces ONLY deterministic compute, is NOT "
+        "bit-level replay, and metric reproduction is repro_lock's tolerance compare — not "
+        "this script. The script is DRY by default (executes nothing); the tool runs an "
+        "in-process compile() smoke (compile_ok). Save the script as analysis/repro-<run_id>.py, "
+        "then run the returned smoke_command (python ... --check) through bash (approval-"
+        "governed) to validate runnability before any --execute. Complements repro_lock "
+        "(locks inputs + contract); this produces the executable artifact."
+    )
+    input_schema: ClassVar[dict[str, Any]] = {
+        "type": "object",
+        "properties": {
+            "events": {
+                "type": "array",
+                "description": "Execution trace: a list of event objects (same shape diff_traces consumes).",
+            },
+            "run_id": {
+                "type": "string",
+                "description": "Optional run id — labels the script and shapes the suggested artifact path.",
+            },
+            "max_events": {
+                "type": "integer",
+                "description": "Selection cap (default 2000); slowest-first + tail-fill, overflow flagged.",
+            },
+            "tail_reserve": {
+                "type": "integer",
+                "description": "Temporal tail always kept when truncating (default 20).",
+            },
+            "script_path": {
+                "type": "string",
+                "description": "Optional artifact path used only to shape the suggested smoke_command.",
+            },
+        },
+        "required": ["events"],
+    }
+
+    async def execute(self, ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+        from polynoia.research import repro_script as rs
+
+        events = args.get("events")
+        if not isinstance(events, list):
+            return {"kind": "error", "error": "events must be a list of event objects"}
+        run_id = args.get("run_id")
+        if run_id is not None and not isinstance(run_id, str):
+            return {"kind": "error", "error": "run_id must be a string or omitted"}
+        max_events = args.get("max_events", rs.DEFAULT_MAX_EVENTS)
+        tail_reserve = args.get("tail_reserve", rs.TAIL_RESERVE)
+        if not isinstance(max_events, int) or isinstance(max_events, bool):
+            return {"kind": "error", "error": "max_events must be an integer"}
+        if not isinstance(tail_reserve, int) or isinstance(tail_reserve, bool):
+            return {"kind": "error", "error": "tail_reserve must be an integer"}
+        script_path = args.get("script_path")
+        if script_path is not None and not isinstance(script_path, str):
+            return {"kind": "error", "error": "script_path must be a string or omitted"}
+        res = rs.generate_repro_script(
+            events, run_id=run_id, max_events=max_events,
+            tail_reserve=tail_reserve, script_path=script_path,
+        )
+        if res.is_err:
+            return {"kind": "error", "error": res.error.message}
+        return res.unwrap().to_dict()
+
+
 class _CheckUnitsTool(_ToolBase):
     name = "check_units"
     is_concurrent_safe = True  # read-only dimensional validation / conversion
@@ -4408,6 +4484,7 @@ TOOL_REGISTRY: dict[str, _ToolBase] = {
         _DiffRunsTool,
         _SweepSurfaceTool,
         _DiffTracesTool,
+        _GenerateReproScriptTool,
         _CheckUnitsTool,
         _RecordRunTool,
         _SearchBenchmarksTool,
@@ -4453,9 +4530,12 @@ _LITERATURE = {"search_literature", "verify_citations", "search_papers"}  # READ
 # inline-only planning + structural A/B + mean response surface, never executes),
 # diff two execution traces at the EVENT level (diff_traces — banded align + noise
 # mask + structural divergences + advisory severity, read-only, never executes),
+# render a runnable repro scaffold from a trace (generate_repro_script — slowest-first
+# selection + relative timing + deterministic-compute-only, read-only, never executes;
+# the host smoke run is a separate approval-governed bash call),
 # and validate units / dimensions + significant figures (check_units — linear
 # dimensional algebra, °C/°F difference-only, never executes).
-_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "diff_traces", "check_units"}
+_METRICS = {"check_metrics", "check_data_quality", "infer_schema", "run_etl", "check_figure", "plan_sweep", "diff_runs", "sweep_surface", "diff_traces", "generate_repro_script", "check_units"}
 # WRITE the structured experiment ledger (record_run) — everyone who can run an
 # experiment must be able to record it (the lineage source of truth). A mutating
 # barrier, but a benign platform-internal write (like remember/report), so it rides
