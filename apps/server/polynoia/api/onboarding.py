@@ -138,6 +138,23 @@ ADAPTER_CANDIDATES: list[dict[str, Any]] = [
         "docs": "https://github.com/deepseek-ai/deepseek-harness",
         "tagline": "DeepSeek · 实验性官方 ACP (工具能力取决于 endpoint)",
     },
+    {
+        # Pure-API contact: NO host CLI to install. Polynoia's bundled bridge
+        # process talks directly to the user's LLM endpoint. ``bundled`` makes
+        # the probe report installed=True without a PATH lookup, and the empty
+        # auth_paths force the endpoint-only credential path (no host login).
+        "id": "apiBridge",
+        "name": "自定义 API",
+        "cli": "polynoia-api-bridge",
+        "version_flag": "--version",
+        "auth_paths": [],
+        "login_cmd": "在联系人设置中填写 endpoint、API key 与模型 id",
+        "contact_endpoint": True,
+        "bundled": True,
+        "install_hint": "内置桥接进程,无需安装任何本地 CLI",
+        "docs": "https://github.com/agentclientprotocol/agent-client-protocol",
+        "tagline": "自定义 API · 无需本地 CLI (内置桥接)",
+    },
 ]
 
 
@@ -152,6 +169,7 @@ def credential_state(adapter_id: str) -> dict[str, Any]:
             "auth_path": None,
             "contact_endpoint": False,
             "allows_unverified_host_login": False,
+            "bundled": False,
         }
     auth_path = next((path for path in spec["auth_paths"] if path.exists()), None)
     server_endpoint = {
@@ -167,6 +185,12 @@ def credential_state(adapter_id: str) -> dict[str, Any]:
         ),
         "deepseek": bool(os.getenv("DEEPSEEK_API_KEY")),
         "opencoder": bool(settings.opencode_api_key or os.getenv("OPENCODE_API_KEY")),
+        # Pure-API bridge: a global OpenAI-compatible key AND base URL can serve
+        # as the default endpoint; otherwise the contact must supply its own.
+        "apiBridge": bool(
+            (settings.openai_api_key and settings.openai_api_base_url)
+            or (os.getenv("OPENAI_API_KEY") and os.getenv("OPENAI_BASE_URL"))
+        ),
     }.get(adapter_id, False)
     source = "cli-login" if auth_path else "server-endpoint" if server_endpoint else None
     return {
@@ -175,6 +199,7 @@ def credential_state(adapter_id: str) -> dict[str, Any]:
         "auth_path": str(auth_path) if auth_path else None,
         "contact_endpoint": bool(spec.get("contact_endpoint")),
         "allows_unverified_host_login": bool(spec["auth_paths"]),
+        "bundled": bool(spec.get("bundled")),
     }
 
 
@@ -195,10 +220,20 @@ async def _probe_version(cli: str, flag: str) -> str | None:
 
 
 async def _probe_one(spec: dict[str, Any], onboarded: set[str]) -> dict[str, Any]:
-    """Probe a single adapter — `shutil.which` + optional `--version` + auth file check."""
-    cli_path = shutil.which(spec["cli"], path=agent_subprocess_path())
-    installed = bool(cli_path)
-    version = await _probe_version(cli_path, spec["version_flag"]) if cli_path else None
+    """Probe a single adapter — `shutil.which` + optional `--version` + auth file check.
+
+    A ``bundled`` adapter (the pure-API bridge) ships with Polynoia: it is always
+    installed, has no host CLI to locate on PATH, and no version subprocess to run.
+    """
+    bundled = bool(spec.get("bundled"))
+    if bundled:
+        cli_path = None
+        installed = True
+        version = None
+    else:
+        cli_path = shutil.which(spec["cli"], path=agent_subprocess_path())
+        installed = bool(cli_path)
+        version = await _probe_version(cli_path, spec["version_flag"]) if cli_path else None
     credentials = credential_state(spec["id"])
     authenticated = credentials["credential_ready"]
     contact_endpoint = credentials["contact_endpoint"]
@@ -221,6 +256,7 @@ async def _probe_one(spec: dict[str, Any], onboarded: set[str]) -> dict[str, Any
         "install_hint": install_hint,
         "docs": spec["docs"],
         "tagline": spec["tagline"],
+        "bundled": bundled,
         "enabled": spec["id"] in onboarded,
     }
 

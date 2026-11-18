@@ -162,3 +162,60 @@ def test_opencoder_contact_endpoint_overrides_global(monkeypatch) -> None:
         "POLYNOIA_LLM_API_KEY": "contact-key",
         "POLYNOIA_LLM_API_BASE_URL": "https://contact.example/v1",
     }
+
+
+def test_api_bridge_contact_endpoint_overrides_global(monkeypatch) -> None:
+    from polynoia.adapters import endpoint_config
+
+    monkeypatch.setattr(endpoint_config.settings, "openai_api_key", "global-key")
+    monkeypatch.setattr(
+        endpoint_config.settings, "openai_api_base_url", "https://global.example/v1"
+    )
+    endpoint = resolve_endpoint(
+        "apiBridge",
+        AgentSetup(api_key="contact-key", api_base_url="https://contact.example/v1"),
+    )
+    # The bundled bridge reads the neutral POLYNOIA_LLM_* names (no third-party
+    # CLI convention), and the per-contact endpoint wins over the global one.
+    assert endpoint.as_env("apiBridge") == {
+        "POLYNOIA_LLM_API_KEY": "contact-key",
+        "POLYNOIA_LLM_API_BASE_URL": "https://contact.example/v1",
+    }
+
+
+def test_api_bridge_falls_back_to_openai_server_endpoint(monkeypatch) -> None:
+    from polynoia.adapters import endpoint_config
+
+    monkeypatch.setattr(endpoint_config.settings, "openai_api_key", "global-key")
+    monkeypatch.setattr(
+        endpoint_config.settings, "openai_api_base_url", "https://global.example/v1"
+    )
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    endpoint = resolve_endpoint("apiBridge", AgentSetup())
+    assert endpoint.as_env("apiBridge") == {
+        "POLYNOIA_LLM_API_KEY": "global-key",
+        "POLYNOIA_LLM_API_BASE_URL": "https://global.example/v1",
+    }
+
+
+def test_api_bridge_credential_ready_requires_key_and_url(monkeypatch) -> None:
+    import polynoia.api.onboarding as onboarding
+
+    monkeypatch.setattr(onboarding.settings, "openai_api_key", None)
+    monkeypatch.setattr(onboarding.settings, "openai_api_base_url", None)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    # A bundled bridge is never "host-login ready"; only an endpoint counts.
+    assert credential_state("apiBridge")["credential_ready"] is False
+    assert credential_state("apiBridge")["allows_unverified_host_login"] is False
+
+    # Key alone (no base URL) is not a usable endpoint.
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    assert credential_state("apiBridge")["credential_ready"] is False
+
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://x.example/v1")
+    state = credential_state("apiBridge")
+    assert state["credential_ready"] is True
+    assert state["credential_source"] == "server-endpoint"
+    assert state["bundled"] is True

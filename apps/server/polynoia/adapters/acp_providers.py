@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -657,6 +658,25 @@ def _prepare_dsh_environment(
     env["POLYNOIA_ACP_CONFIG"] = str(config_path)
 
 
+def _prepare_api_bridge_environment(
+    context: AcpLaunchContext,
+    env: dict[str, str],
+) -> None:
+    """Expose the contact endpoint + model to the bundled pure-API bridge.
+
+    The bridge is Polynoia's own ACP agent (no third-party CLI). It reads the
+    neutral ``POLYNOIA_LLM_*`` variables resolved from the contact endpoint; the
+    model arrives per contact, and ``PYTHONPATH`` must point at the server
+    package because the process cwd is the contact worktree, not the server root.
+    The model credential stays in this trusted process (which has no native tool
+    surface); ``clear_mcp_parent_env`` keeps it out of every MCP child.
+    """
+
+    if context.model:
+        env["POLYNOIA_LLM_MODEL"] = context.model
+    env["PYTHONPATH"] = str(Path(__file__).parent.parent.parent)
+
+
 OPENCODE_PROVIDER = AcpProvider(
     meta=AdapterMeta(
         agent_id="opencoder",
@@ -845,12 +865,49 @@ DEEPSEEK_HARNESS_PROVIDER = AcpProvider(
 )
 
 
+API_BRIDGE_PROVIDER = AcpProvider(
+    meta=AdapterMeta(
+        agent_id="apiBridge",
+        cli_command="polynoia-api-bridge",
+        detected=False,
+        # No host CLI login: this runtime is bundled and talks to a custom LLM
+        # API directly. The only credential path is a per-contact endpoint.
+        auth_kinds=["api-key", "llm-endpoint"],
+        base_model="gpt-5.4-mini",
+        docs="https://github.com/agentclientprotocol/agent-client-protocol",
+        capabilities=AdapterCapabilities(
+            streaming=True,
+            tool_calling="native",
+            permissions=False,
+            hooks=[],
+            multi_session=True,
+            sub_agents=False,
+            mcp=True,
+            file_edit_formats=["search-replace", "whole"],
+            custom_endpoint=True,
+        ),
+    ),
+    # Bundled Python ACP agent — always present, no third-party install. cwd and
+    # model arrive via session/new and the prepared environment respectively.
+    command=(sys.executable, "-m", "polynoia.adapters.api_bridge"),
+    prepare_environment=_prepare_api_bridge_environment,
+    pass_mcp_server=True,
+    # The bridge exposes no native tool surface; every tool frame must be an
+    # explicit Polynoia MCP call. Approval stays server-side (MCP gate), so the
+    # callback token is retained and MCP children are scrubbed of the model key.
+    tool_surface_policy="polynoia-mcp-only",
+    clear_mcp_parent_env=True,
+    detect_by_presence=True,
+)
+
+
 ACP_PROVIDERS: dict[str, AcpProvider] = {
     CLAUDE_CODE_PROVIDER.meta.agent_id: CLAUDE_CODE_PROVIDER,
     CODEX_ACP_PROVIDER.meta.agent_id: CODEX_ACP_PROVIDER,
     OPENCODE_PROVIDER.meta.agent_id: OPENCODE_PROVIDER,
     QWEN_CODE_PROVIDER.meta.agent_id: QWEN_CODE_PROVIDER,
     DEEPSEEK_HARNESS_PROVIDER.meta.agent_id: DEEPSEEK_HARNESS_PROVIDER,
+    API_BRIDGE_PROVIDER.meta.agent_id: API_BRIDGE_PROVIDER,
 }
 
 

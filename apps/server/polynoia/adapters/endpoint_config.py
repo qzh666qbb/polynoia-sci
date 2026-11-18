@@ -27,9 +27,10 @@ class EndpointConfig:
                 result["OPENAI_API_KEY"] = self.api_key
             if self.api_base_url:
                 result["OPENAI_BASE_URL"] = self.api_base_url
-        elif adapter_id in {"opencoder", "qwenCode"}:
+        elif adapter_id in {"opencoder", "qwenCode", "apiBridge"}:
             # OpenCode receives these when its per-session config is generated.
-            # Keep the neutral names out of third-party subprocess conventions.
+            # The bundled API bridge reads them directly. Keep the neutral names
+            # out of third-party subprocess conventions.
             if self.api_key:
                 result["POLYNOIA_LLM_API_KEY"] = self.api_key
             if self.api_base_url:
@@ -57,6 +58,12 @@ def resolve_endpoint(adapter_id: str, setup: AgentSetup) -> EndpointConfig:
     elif adapter_id == "opencoder":
         global_key, global_url = settings.opencode_api_key, settings.opencode_api_base_url
         env_key, env_url = os.getenv("OPENCODE_API_KEY"), os.getenv("OPENCODE_API_BASE_URL")
+    elif adapter_id == "apiBridge":
+        # The bundled bridge is OpenAI-compatible by default; reuse the neutral
+        # OpenAI server/env endpoint as a convenience fallback. The per-contact
+        # endpoint still wins (resolved below).
+        global_key, global_url = settings.openai_api_key, settings.openai_api_base_url
+        env_key, env_url = os.getenv("OPENAI_API_KEY"), os.getenv("OPENAI_BASE_URL")
     elif adapter_id == "qwenCode":
         # Qwen custom providers require an atomic key+base pair. Never combine
         # a Codex-only OPENAI_API_KEY with a base URL from another source.

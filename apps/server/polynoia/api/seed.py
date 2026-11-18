@@ -117,6 +117,15 @@ def seed_providers() -> list[Provider]:
             color="#4D6BFE",
             bg="#E3E9FF",
         ),
+        Provider(
+            id="api-bridge",
+            name="自定义 API",
+            vendor="Polynoia",
+            version="ACP",
+            online=True,
+            color="#7A5AE0",
+            bg="#EFE9FB",
+        ),
     ]
 
 

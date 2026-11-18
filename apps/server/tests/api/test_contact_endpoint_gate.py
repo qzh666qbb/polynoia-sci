@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 
-from polynoia.api.contacts_routes import create_contact
+from polynoia.api.contacts_routes import create_contact, list_agents
 from polynoia.api.onboarding import ADAPTER_CANDIDATES, credential_state
 from polynoia.storage import repo as storage_repo
 from polynoia.storage.bootstrap import bootstrap_db
@@ -73,6 +73,101 @@ async def test_opencoder_contact_without_endpoint_or_login_rejected(
                 "adapter_id": "opencoder",
                 "name": "OpenCode-裸",
                 "model": "openai/gpt-5",
+            }
+        )
+    assert ei.value.status_code == 400
+
+
+# ── apiBridge: a bundled pure-API runtime, mutually exclusive with host CLI ──
+#
+# The bridge ships with Polynoia (``python -m polynoia.adapters.api_bridge``);
+# there is NO third-party CLI to install. These tests pin that a contact is
+# creatable and online even when ``shutil.which`` finds nothing on the machine,
+# and that the only credential path is a per-contact endpoint (no host login).
+
+
+@pytest.fixture
+async def api_bridge_no_cli(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "polynoia.settings.settings.db_url",
+        f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
+    )
+    monkeypatch.setattr("polynoia.settings.settings.sandbox_root", tmp_path / "sb")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+    await bootstrap_db()
+    async with SessionLocal() as db:
+        await storage_repo.add_onboarded_adapter(db, "apiBridge")
+        await db.commit()
+    # Hermetic "no server-side endpoint": the contact must bring its own key+url.
+    monkeypatch.setattr("polynoia.api.onboarding.settings.openai_api_key", None)
+    monkeypatch.setattr("polynoia.api.onboarding.settings.openai_api_base_url", None)
+    monkeypatch.setattr("polynoia.adapters.endpoint_config.settings.openai_api_key", None)
+    monkeypatch.setattr("polynoia.adapters.endpoint_config.settings.openai_api_base_url", None)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    # NOTHING is installed on PATH. A bundled runtime must not depend on this.
+    monkeypatch.setattr("shutil.which", lambda *a, **k: None)
+    yield
+
+
+def test_api_bridge_credential_facts_are_endpoint_only() -> None:
+    state = credential_state("apiBridge")
+    assert state["bundled"] is True
+    assert state["contact_endpoint"] is True
+    # No host CLI login path — the bridge is mutually exclusive with local CLI.
+    assert state["allows_unverified_host_login"] is False
+    spec = next(item for item in ADAPTER_CANDIDATES if item["id"] == "apiBridge")
+    assert spec["auth_paths"] == []
+
+
+@pytest.mark.asyncio
+async def test_api_bridge_contact_created_without_any_cli(api_bridge_no_cli) -> None:
+    created = await create_contact(
+        {
+            "adapter_id": "apiBridge",
+            "name": "我的API",
+            "model": "gpt-5.4-mini",
+            "api_key": "sk-contact",
+            "api_base_url": "https://proxy.example/v1",
+        }
+    )
+    setup = created["contact"]["setup"]
+    # Bundled: no host CLI command, yet detected/available.
+    assert setup["cli_command"] is None
+    assert setup["detected"] is True
+    assert setup["adapter_id"] == "apiBridge"
+    assert setup["api_base_url"] == "https://proxy.example/v1"
+    assert setup["has_api_key"] is True
+    assert "api_key" not in setup  # secret never serialized back out
+
+
+@pytest.mark.asyncio
+async def test_api_bridge_contact_online_without_cli(api_bridge_no_cli) -> None:
+    created = await create_contact(
+        {
+            "adapter_id": "apiBridge",
+            "name": "在线API",
+            "model": "gpt-5.4-mini",
+            "api_key": "sk-contact",
+            "api_base_url": "https://proxy.example/v1",
+        }
+    )
+    contact_id = created["contact"]["id"]
+    agents = await list_agents()
+    row = next(a for a in agents if a["id"] == contact_id)
+    # which() returns None for everything, but a bundled bridge is still online.
+    assert row["online"] is True
+
+
+@pytest.mark.asyncio
+async def test_api_bridge_contact_without_endpoint_rejected(api_bridge_no_cli) -> None:
+    with pytest.raises(HTTPException) as ei:
+        await create_contact(
+            {
+                "adapter_id": "apiBridge",
+                "name": "裸API",
+                "model": "gpt-5.4-mini",
             }
         )
     assert ei.value.status_code == 400

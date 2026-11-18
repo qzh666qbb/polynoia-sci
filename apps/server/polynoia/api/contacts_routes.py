@@ -90,7 +90,7 @@ async def decide_harness_permission(
 async def probe_contact_endpoint(adapter_id: str, body: dict):
     """Validate a write-only contact endpoint before the user saves it."""
 
-    if adapter_id not in {"claudeCode", "codex", "qwenCode", "deepseek", "opencoder"}:
+    if adapter_id not in {"claudeCode", "codex", "qwenCode", "deepseek", "opencoder", "apiBridge"}:
         raise HTTPException(404, "unknown adapter")
     api_key = str(body.get("api_key") or "").strip()
     base_url = _optional_api_base_url(body.get("api_base_url"))
@@ -99,7 +99,11 @@ async def probe_contact_endpoint(adapter_id: str, body: dict):
         raise HTTPException(400, "API Key 和 endpoint 都需要填写")
     url = base_url.rstrip("/") + "/models"
     headers = {"authorization": f"Bearer {api_key}"}
-    if adapter_id == "claudeCode":
+    # The pure-API bridge selects the Anthropic wire when the endpoint host is
+    # Anthropic; mirror that here so "test connection" sends the right auth header.
+    if adapter_id == "claudeCode" or (
+        adapter_id == "apiBridge" and "anthropic" in (base_url or "").lower()
+    ):
         headers = {
             "x-api-key": api_key,
             "anthropic-version": "2023-06-01",
@@ -161,9 +165,13 @@ async def list_agents():
             if adapter_id:
                 credentials = credential_state(adapter_id)
                 cli = setup.cli_command if setup else None
-                installed = bool(
-                    cli and shutil.which(cli, path=agent_subprocess_path())
-                )
+                if credentials.get("bundled"):
+                    # Pure-API bridge ships with Polynoia — no host CLI to locate.
+                    installed = True
+                else:
+                    installed = bool(
+                        cli and shutil.which(cli, path=agent_subprocess_path())
+                    )
                 item["online"] = bool(
                     adapter_id in onboarded
                     and installed
@@ -363,6 +371,7 @@ async def list_enabled_adapters():
                     credentials["contact_endpoint"]
                     and not credentials["credential_ready"]
                 ),
+                "bundled": credentials["bundled"],
             }
         )
     return result
@@ -592,11 +601,18 @@ async def create_contact(body: dict):
 
     tmpl = ADAPTER_AGENT_TEMPLATES[adapter_id]
     cli_command = tmpl.setup.cli_command if tmpl.setup else None
-    cli_path = (
-        shutil.which(cli_command, path=agent_subprocess_path()) if cli_command else None
-    )
-    if not cli_path:
-        raise HTTPException(409, f"Harness 命令未安装或不在 PATH: {cli_command}")
+    if credentials.get("bundled"):
+        # Pure-API bridge: a bundled process, so there is no host CLI to install
+        # or locate on PATH. It is always detected/available.
+        cli_path = None
+        detected = True
+    else:
+        cli_path = (
+            shutil.which(cli_command, path=agent_subprocess_path()) if cli_command else None
+        )
+        if not cli_path:
+            raise HTTPException(409, f"Harness 命令未安装或不在 PATH: {cli_command}")
+        detected = bool(cli_path)
     visuals = ADAPTER_VISUAL_DEFAULTS.get(adapter_id, {})
 
     initials = (
@@ -634,7 +650,7 @@ async def create_contact(body: dict):
         tools_whitelist=tools_whitelist,
         setup=AgentSetup(
             cli_command=cli_command,
-            detected=bool(cli_path),
+            detected=detected,
             auth_kinds=list(tmpl.setup.auth_kinds) if tmpl.setup else [],
             docs=tmpl.setup.docs if tmpl.setup else None,
             adapter_id=adapter_id,

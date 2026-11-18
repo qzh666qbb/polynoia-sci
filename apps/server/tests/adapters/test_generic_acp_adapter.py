@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,8 +21,10 @@ from polynoia.adapters.acp import (
     GenericAcpSession,
 )
 from polynoia.adapters.acp_providers import (
+    API_BRIDGE_PROVIDER,
     QWEN_CODE_PROVIDER,
     _ensure_qwen_acp_polynoia_always_load,
+    _prepare_api_bridge_environment,
     _prepare_qwen_environment,
     build_registered_acp_adapters,
 )
@@ -162,6 +166,80 @@ def test_pool_builds_opencode_from_acp_registry(
     assert isinstance(adapters["deepseek"], GenericAcpAdapter)
     assert isinstance(adapters["claudeCode"], GenericAcpAdapter)
     assert isinstance(adapters["codex"], GenericAcpAdapter)
+
+
+def test_pool_builds_api_bridge_from_acp_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(pool, "_BASE_ADAPTERS", {})
+    adapters = pool._ensure_base_adapters()
+    # The pure-API bridge is a first-class registered adapter, not a special case.
+    assert isinstance(adapters["apiBridge"], GenericAcpAdapter)
+    assert adapters["apiBridge"].provider.meta.agent_id == "apiBridge"
+
+
+def test_api_bridge_provider_is_bundled_and_mcp_only() -> None:
+    provider = API_BRIDGE_PROVIDER
+    # Launches Polynoia's own bundled Python module — no third-party CLI.
+    assert provider.command == (sys.executable, "-m", "polynoia.adapters.api_bridge")
+    assert provider.detect_by_presence is True
+    # Same fail-closed tool boundary as the other Harnesses: every tool frame
+    # must be an explicit Polynoia MCP call; approval stays server-side.
+    assert provider.tool_surface_policy == "polynoia-mcp-only"
+    assert provider.pass_mcp_server is True
+    assert provider.clear_mcp_parent_env is True
+    # No native auth handshake: the credential is the per-contact LLM endpoint.
+    assert provider.authentication_builder is None
+    assert provider.meta.auth_kinds == ["api-key", "llm-endpoint"]
+
+
+def test_api_bridge_launch_command_needs_no_cwd_placeholder(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # command[0] is an absolute interpreter path; shutil.which resolves it
+    # directly. cwd/model are delivered via session/new + env, not argv.
+    monkeypatch.setattr(acp_runtime.shutil, "which", lambda *a, **k: sys.executable)
+    command = API_BRIDGE_PROVIDER.launch_command(
+        cwd=str(tmp_path),
+        env={"PATH": ""},
+        model="gpt-5.4-mini",
+    )
+    assert command == (sys.executable, "-m", "polynoia.adapters.api_bridge")
+
+
+def test_api_bridge_preparer_sets_model_and_pythonpath(tmp_path: Any) -> None:
+    env = {
+        "POLYNOIA_LLM_API_KEY": "secret",
+        "POLYNOIA_LLM_API_BASE_URL": "https://example.test/v1",
+    }
+    _prepare_api_bridge_environment(
+        AcpLaunchContext(
+            sandbox=SimpleNamespace(root=tmp_path),
+            cwd=str(tmp_path),
+            model="gpt-5.4-mini",
+        ),
+        env,
+    )
+    assert env["POLYNOIA_LLM_MODEL"] == "gpt-5.4-mini"
+    # The subprocess cwd is the contact worktree, so PYTHONPATH must point at the
+    # server package root (the dir that contains ``polynoia``) for ``-m`` to import.
+    import polynoia
+
+    assert env["PYTHONPATH"] == str(Path(polynoia.__file__).parent.parent)
+    # The resolved endpoint credential is preserved for the trusted bridge process.
+    assert env["POLYNOIA_LLM_API_KEY"] == "secret"
+    assert env["POLYNOIA_LLM_API_BASE_URL"] == "https://example.test/v1"
+
+
+def test_api_bridge_preparer_without_model_keeps_env_minimal(tmp_path: Any) -> None:
+    env: dict[str, str] = {}
+    _prepare_api_bridge_environment(
+        AcpLaunchContext(sandbox=SimpleNamespace(root=tmp_path), cwd=str(tmp_path), model=None),
+        env,
+    )
+    assert "POLYNOIA_LLM_MODEL" not in env
+    assert "PYTHONPATH" in env
 
 
 def test_qwen_provider_renders_model_and_endpoint_environment(

@@ -34,6 +34,9 @@ from polynoia.domain.entities import Agent, AgentSetup
 ADAPTER_MODELS: dict[str, list[str]] = {
     "claudeCode": [],
     "opencoder": [],
+    # apiBridge — empty. The model id is whatever the user's custom LLM endpoint
+    # serves; Polynoia cannot enumerate it. Forced manual entry.
+    "apiBridge": [],
     "qwenCode": ["qwen3.6-flash", "qwen3-coder-plus", "qwen3.7-plus"],
     "deepseek": ["deepseek-v4-flash-0731", "deepseek-v4-flash", "deepseek-v4-pro"],
     # Fallback only — the runtime route prefers ``CodexAdapter.list_models()``
@@ -60,6 +63,7 @@ ADAPTER_DEFAULT_MODEL: dict[str, str] = {
     "codex": "gpt-5.4-mini",
     "qwenCode": "qwen3.6-flash",
     "deepseek": "deepseek-v4-flash-0731",
+    "apiBridge": "gpt-5.4-mini",
 }
 
 
@@ -93,6 +97,12 @@ ADAPTER_MODEL_HINT: dict[str, str] = {
         "`deepseek-v4-flash-0731`;官方 DeepSeek endpoint 可选 `deepseek-v4-flash`。"
         "自定义兼容 endpoint 可在联系人设置里配置。当前官方桥接只提交最终文本，"
         "工具/推理过程不会流式展示，工具兼容性还取决于 endpoint。"
+    ),
+    "apiBridge": (
+        "自定义 API 直连:无需安装任何本地 CLI,由 Polynoia 内置桥接进程直接调用你的 "
+        "LLM API。填写 OpenAI 兼容 endpoint(如 https://api.example.com/v1)、API Key "
+        "与该 endpoint 提供的模型 id。工具仍走 Polynoia MCP,审批与本地 CLI 角色一致。"
+        "Anthropic 原生 endpoint(api.anthropic.com)会自动切换为 Anthropic 协议。"
     ),
 }
 
@@ -224,12 +234,43 @@ DEEPSEEK_TEMPLATE = Agent(
 )
 
 
+# A pure-API contact: NO host CLI. Polynoia's bundled bridge process
+# (``python -m polynoia.adapters.api_bridge``) talks directly to the user's LLM
+# endpoint and still drives tools through Polynoia MCP, so approval is identical
+# to a local-CLI contact. ``cli_command=None`` + ``detected=True`` because the
+# bridge ships with Polynoia — there is nothing to install or probe on PATH.
+API_BRIDGE_TEMPLATE = Agent(
+    id="apiBridge",
+    name="自定义 API",
+    role="自定义 API Agent",
+    provider="api-bridge",
+    handle="@api-bridge",
+    initials="Api",
+    color="#7A5AE0",
+    bg="#EFE9FB",
+    tagline="自定义 API · 无需本地 CLI",
+    caps=["API", "工具", "MCP"],
+    online=True,
+    enabled=True,
+    system_prompt=None,
+    setup=AgentSetup(
+        cli_command=None,
+        detected=True,
+        auth_kinds=["api-key", "llm-endpoint"],
+        docs="https://github.com/agentclientprotocol/agent-client-protocol",
+        adapter_id="apiBridge",
+        model=ADAPTER_DEFAULT_MODEL["apiBridge"],
+    ),
+)
+
+
 ADAPTER_AGENT_TEMPLATES: dict[str, Agent] = {
     "claudeCode": CLAUDE_CODE_TEMPLATE,
     "codex": CODEX_TEMPLATE,
     "opencoder": OPENCODER_TEMPLATE,
     "qwenCode": QWEN_CODE_TEMPLATE,
     "deepseek": DEEPSEEK_TEMPLATE,
+    "apiBridge": API_BRIDGE_TEMPLATE,
 }
 
 
@@ -241,4 +282,5 @@ ADAPTER_VISUAL_DEFAULTS: dict[str, dict[str, str]] = {
     "opencoder": {"color": "#3D7FD1", "bg": "#DCEAF8", "initials": "Op"},
     "qwenCode": {"color": "#635BFF", "bg": "#E9E7FF", "initials": "Qw"},
     "deepseek": {"color": "#4D6BFE", "bg": "#E3E9FF", "initials": "Ds"},
+    "apiBridge": {"color": "#7A5AE0", "bg": "#EFE9FB", "initials": "Api"},
 }
