@@ -223,6 +223,7 @@ const FRIENDLY: Record<string, string> = {
 	opencoder: "OpenCode",
 	qwenCode: "Qwen Code",
 	deepseek: "DeepSeek Harness",
+	apiBridge: "自定义 API",
 };
 function friendlyAdapter(id: string): string {
 	return FRIENDLY[id] ?? id;
@@ -1756,9 +1757,11 @@ function AdapterManager() {
 								ok={p.installed}
 								label="安装"
 								value={
-									p.installed
-										? `${p.cli_path ?? ""}${p.version ? ` · ${p.version}` : ""}`
-										: tr("notFoundInPath", lang)
+									p.bundled
+										? tr("bundledRuntime", lang)
+										: p.installed
+											? `${p.cli_path ?? ""}${p.version ? ` · ${p.version}` : ""}`
+											: tr("notFoundInPath", lang)
 								}
 							/>
 							<StatusLine

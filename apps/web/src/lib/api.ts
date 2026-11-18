@@ -48,6 +48,8 @@ export type AdapterProbe = {
 	install_hint: string;
 	docs: string;
 	tagline: string;
+	/** A bundled runtime (pure-API bridge): always installed, no host CLI path. */
+	bundled?: boolean;
 	/** Whether the user has explicitly clicked 启用 on this adapter card. */
 	enabled: boolean;
 };
@@ -66,6 +68,9 @@ export type EnabledAdapter = {
 	supports_contact_endpoint: boolean;
 	requires_contact_endpoint: boolean;
 	allows_unverified_host_login: boolean;
+	/** A bundled runtime (the pure-API bridge) ships with Polynoia — no host CLI
+	 * to install. Drives the "no local CLI needed" credential messaging. */
+	bundled: boolean;
 };
 
 function apiUrl(path: string): string {

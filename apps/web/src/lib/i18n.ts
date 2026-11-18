@@ -839,12 +839,47 @@ const STR = {
 	},
 	custom: { zh: "自定义…", en: "Custom…" },
 	customModelId: { zh: "自定义模型 id", en: "Custom model ID" },
-	apiKey: { zh: "API Key（可选）", en: "API key (optional)" },
+	credentialSource: { zh: "凭证来源", en: "Credential source" },
+	credentialHost: { zh: "主机登录的 CLI", en: "Host CLI login" },
+	credentialEndpoint: { zh: "自定义 API", en: "Custom API" },
+	credentialHostOnly: {
+		zh: "使用主机上已登录的 Harness 凭证。",
+		en: "Uses the Harness credentials already logged in on the host.",
+	},
+	credentialEndpointOnly: {
+		zh: "此 Harness 需填写自定义 API endpoint。",
+		en: "This Harness requires a custom API endpoint.",
+	},
+	credentialRuntimeNote: {
+		zh: "自定义 endpoint 覆盖该 Harness 连接的 LLM 后端；本机仍需安装对应 Harness 运行时。",
+		en: "A custom endpoint overrides which LLM backend the Harness talks to; the Harness runtime must still be installed locally.",
+	},
+	credentialBridgeOnly: {
+		zh: "内置 API 桥接：无需安装任何本地 CLI，直接连接你的 LLM API。",
+		en: "Bundled API bridge: no local CLI to install — it connects directly to your LLM API.",
+	},
+	credentialBridgeNote: {
+		zh: "由 Polynoia 内置桥接进程直连 LLM API（OpenAI 兼容；Anthropic 原生 endpoint 自动切换协议）。工具仍走 Polynoia MCP，审批与本地 CLI 角色完全一致。",
+		en: "Polynoia's bundled bridge process talks directly to the LLM API (OpenAI-compatible; a native Anthropic endpoint switches protocol automatically). Tools still go through Polynoia MCP, with approval identical to a local-CLI contact.",
+	},
+	bundledRuntime: {
+		zh: "内置桥接进程 · 无需安装",
+		en: "Bundled bridge process · no install needed",
+	},
+	credentialHostHint: {
+		zh: "使用运行 Polynoia 后端的主机上已登录的 Harness 凭证，无需填写 API。",
+		en: "Uses the Harness credentials already logged in on the host running the Polynoia backend; no API key needed.",
+	},
+	credentialHostUnverified: {
+		zh: "我已在运行 Polynoia 后端的主机登录，直接尝试",
+		en: "I'm logged in on the host running the Polynoia backend; try it directly",
+	},
+	apiKey: { zh: "API Key", en: "API key" },
 	apiKeyHint: {
 		zh: "仅在保存时提交，之后不会在界面或 API 中回显。留空则沿用已有密钥或全局配置。",
 		en: "Submitted only when saved and never shown again. Leave blank to keep the existing key or use global configuration.",
 	},
-	apiBaseUrl: { zh: "API Base URL（可选）", en: "API base URL (optional)" },
+	apiBaseUrl: { zh: "API Base URL", en: "API base URL" },
 	apiBaseUrlHint: {
 		zh: "例如 https://api.example.com/v1。联系人配置优先于全局配置和环境变量。",
 		en: "For example, https://api.example.com/v1. Contact configuration overrides global settings and environment variables.",

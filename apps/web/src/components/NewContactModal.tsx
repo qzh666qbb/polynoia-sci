@@ -19,6 +19,11 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type EnabledAdapter, api } from "../lib/api";
+import {
+	type CredentialMode,
+	effectiveMode,
+	resolveCredentialMode,
+} from "../lib/contactCredentials";
 import { t } from "../lib/i18n";
 import type { Agent, SkillPackage } from "../lib/types";
 import { useStore } from "../store";
@@ -30,6 +35,7 @@ const ADAPTER_LABELS: Record<string, string> = {
 	qwenCode: "Qwen Code (原生 ACP)",
 	deepseek: "DeepSeek Harness (官方 ACP)",
 	opencoder: "OpenCode (原生 ACP)",
+	apiBridge: "自定义 API（无需本地 CLI）",
 };
 
 const COLOR_OPTIONS = [
@@ -100,6 +106,8 @@ export function NewContactModal({
 		| { state: "error"; message: string }
 	>({ state: "idle" });
 	const [useHostCredentials, setUseHostCredentials] = useState(false);
+	// Explicit credential-source toggle; null = follow the adapter-derived default.
+	const [modeOverride, setModeOverride] = useState<CredentialMode | null>(null);
 	const [useCustomModel, setUseCustomModel] = useState(false);
 	const [name, setName] = useState(editing?.name ?? pf?.name ?? "");
 	const [systemPrompt, setSystemPrompt] = useState(
@@ -220,6 +228,7 @@ export function NewContactModal({
 	useEffect(() => {
 		if (!adapterChoice) return;
 		setUseHostCredentials(false);
+		setModeOverride(null);
 		// Edit mode: keep the model that's already saved on the contact;
 		// promote to "custom" if it doesn't appear in the preset list.
 		if (isEdit) {
@@ -255,15 +264,33 @@ export function NewContactModal({
 	const isForcedManual = (adapterChoice?.models.length ?? 0) === 0;
 
 	const finalModel = useCustomModel ? customModel.trim() : model;
-	const requiresContactEndpoint =
-		!isEdit && !!adapterChoice?.requires_contact_endpoint;
+
+	// Credential source: host CLI login vs a per-contact custom LLM API. The
+	// decision is pure (lib/contactCredentials) so it is unit-tested; here we
+	// only clamp the user's explicit toggle to what the adapter allows.
+	const credentialDecision = resolveCredentialMode(adapterChoice, {
+		isEdit,
+		hasExistingEndpoint: !!(
+			editing?.setup?.has_api_key || editing?.setup?.api_base_url
+		),
+	});
+	const credentialMode = effectiveMode(credentialDecision, modeOverride);
+	const isEndpointMode = credentialMode === "endpoint";
+	// A bundled runtime (the pure-API bridge) needs no local CLI; its messaging
+	// must not claim a Harness runtime has to be installed.
+	const isBundled = !!adapterChoice?.bundled;
+	// In edit mode the contact's credentials were already validated at creation;
+	// the toggle only controls which fields show, not whether submit is allowed.
+	const credentialOk = isEdit
+		? true
+		: isEndpointMode
+			? !!apiKey.trim() && !!apiBaseUrl.trim()
+			: !!adapterChoice?.credential_ready || useHostCredentials;
 	const canSubmit =
 		!!adapterId &&
 		!!finalModel &&
 		name.trim().length > 0 &&
-		(!requiresContactEndpoint ||
-			useHostCredentials ||
-			(!!apiKey.trim() && !!apiBaseUrl.trim())) &&
+		credentialOk &&
 		!busy;
 
 	const testEndpoint = async () => {
@@ -300,15 +327,20 @@ export function NewContactModal({
 		try {
 			if (isEdit && editing) {
 				// Edit mode — adapter is locked, only persona-level fields move.
-				// No tool_role/tools_whitelist: governance lives in the project now.
+				// endpoint mode keeps the write-only key semantics (blank = keep);
+				// host mode clears any custom endpoint so the CLI login is used.
 				await api.updateContact(editing.id, {
 					name: name.trim(),
 					model: finalModel,
 					system_prompt: systemPrompt.trim(),
 					tagline: tagline.trim(),
 					color,
-					...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
-					api_base_url: apiBaseUrl.trim() || null,
+					...(isEndpointMode
+						? {
+								...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+								api_base_url: apiBaseUrl.trim() || null,
+							}
+						: { api_key: null, api_base_url: null }),
 					skills: cleanSkills(),
 				});
 			} else {
@@ -319,9 +351,11 @@ export function NewContactModal({
 					system_prompt: systemPrompt.trim() || undefined,
 					tagline: tagline.trim() || undefined,
 					color,
-					api_key: apiKey.trim() || undefined,
-					api_base_url: apiBaseUrl.trim() || undefined,
-					use_host_credentials_unverified: useHostCredentials || undefined,
+					...(isEndpointMode
+						? { api_key: apiKey.trim(), api_base_url: apiBaseUrl.trim() }
+						: {
+								use_host_credentials_unverified: useHostCredentials || undefined,
+							}),
 					skills: cleanSkills(),
 				});
 			}
@@ -477,89 +511,133 @@ export function NewContactModal({
 								</div>
 							</Field>
 
-							<Field label={t("apiKey", lang)}>
-								<input
-									type="password"
-									autoComplete="new-password"
-									value={apiKey}
-									onChange={(e) => {
-										setApiKey(e.target.value);
-										setEndpointProbe({ state: "idle" });
-									}}
-									placeholder={isEdit ? "••••••••" : "sk-…"}
-									className="w-full text-[13px] px-3 py-2 rounded border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[var(--color-fg)] placeholder:text-[var(--color-fg-3)] font-mono outline-none focus:border-[var(--color-accent)]"
-								/>
-								<div className="text-[10.5px] text-[var(--color-fg-3)] leading-relaxed">
-									{t("apiKeyHint", lang)}
+							<Field label={t("credentialSource", lang)}>
+								{credentialDecision.offerChoice ? (
+									<div className="flex overflow-hidden rounded border border-[var(--color-line-strong)] text-[12px]">
+										<button
+											type="button"
+											onClick={() => setModeOverride("host")}
+											className={`flex-1 px-3 py-1.5 transition-colors ${
+												!isEndpointMode
+													? "bg-[var(--color-accent)] text-white"
+													: "bg-[var(--color-bg)] text-[var(--color-fg-2)] hover:bg-[var(--color-surface-2)]"
+											}`}
+										>
+											{t("credentialHost", lang)}
+										</button>
+										<button
+											type="button"
+											onClick={() => setModeOverride("endpoint")}
+											className={`flex-1 px-3 py-1.5 transition-colors ${
+												isEndpointMode
+													? "bg-[var(--color-accent)] text-white"
+													: "bg-[var(--color-bg)] text-[var(--color-fg-2)] hover:bg-[var(--color-surface-2)]"
+											}`}
+										>
+											{t("credentialEndpoint", lang)}
+										</button>
+									</div>
+								) : (
+									<div className="text-[11.5px] text-[var(--color-fg-2)]">
+										{isEndpointMode
+											? isBundled
+												? t("credentialBridgeOnly", lang)
+												: t("credentialEndpointOnly", lang)
+											: t("credentialHostOnly", lang)}
+									</div>
+								)}
+								<div className="pt-1 text-[10.5px] leading-relaxed text-[var(--color-fg-3)]">
+									{isBundled
+										? t("credentialBridgeNote", lang)
+										: t("credentialRuntimeNote", lang)}
 								</div>
 							</Field>
 
-							<Field label={t("apiBaseUrl", lang)}>
-								<input
-									type="url"
-									value={apiBaseUrl}
-									onChange={(e) => {
-										setApiBaseUrl(e.target.value);
-										setEndpointProbe({ state: "idle" });
-									}}
-									placeholder="https://api.example.com/v1"
-									className="w-full text-[13px] px-3 py-2 rounded border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[var(--color-fg)] placeholder:text-[var(--color-fg-3)] font-mono outline-none focus:border-[var(--color-accent)]"
-								/>
-								<div className="text-[10.5px] text-[var(--color-fg-3)] leading-relaxed">
-									{t("apiBaseUrlHint", lang)}
-								</div>
-								<div className="flex items-center gap-2 pt-1">
-									<button
-										type="button"
-										onClick={testEndpoint}
-										disabled={
-											endpointProbe.state === "testing" ||
-											!apiKey.trim() ||
-											!apiBaseUrl.trim() ||
-											!finalModel
-										}
-										className="inline-flex items-center gap-1.5 rounded border border-[var(--color-line-strong)] px-2.5 py-1 text-[11px] hover:bg-[var(--color-surface-2)] disabled:opacity-40"
-									>
-										{endpointProbe.state === "testing" ? (
-											<Loader2 size={11} className="animate-spin" />
-										) : (
-											<Wifi size={11} />
-										)}
-										测试连接
-									</button>
-									{endpointProbe.state === "ok" && (
-										<span className="text-[11px] text-green-600">
-											✓ {endpointProbe.message}
-										</span>
-									)}
-									{endpointProbe.state === "error" && (
-										<span className="text-[11px] text-red-500">
-											✗ {endpointProbe.message}
-										</span>
-									)}
-								</div>
-								{requiresContactEndpoint &&
-									(!apiKey.trim() || !apiBaseUrl.trim()) && (
-										<div className="space-y-1.5 text-[10.5px] text-amber-600">
-											<div>
-												未检测到凭证：填写 API Key +
-												endpoint，或确认主机已登录。
-											</div>
-											{adapterChoice?.allows_unverified_host_login && (
-												<label className="inline-flex cursor-pointer items-center gap-1.5 text-[var(--color-fg-2)]">
-													<input
-														type="checkbox"
-														checked={useHostCredentials}
-														onChange={(event) =>
-															setUseHostCredentials(event.target.checked)
-														}
-													/>
-													我已在运行 Polynoia 后端的主机登录，直接尝试
-												</label>
+							{isEndpointMode ? (
+								<>
+									<Field label={t("apiKey", lang)} required={!isEdit}>
+										<input
+											type="password"
+											autoComplete="new-password"
+											value={apiKey}
+											onChange={(e) => {
+												setApiKey(e.target.value);
+												setEndpointProbe({ state: "idle" });
+											}}
+											placeholder={isEdit ? "••••••••" : "sk-…"}
+											className="w-full text-[13px] px-3 py-2 rounded border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[var(--color-fg)] placeholder:text-[var(--color-fg-3)] font-mono outline-none focus:border-[var(--color-accent)]"
+										/>
+										<div className="text-[10.5px] text-[var(--color-fg-3)] leading-relaxed">
+											{t("apiKeyHint", lang)}
+										</div>
+									</Field>
+
+									<Field label={t("apiBaseUrl", lang)} required={!isEdit}>
+										<input
+											type="url"
+											value={apiBaseUrl}
+											onChange={(e) => {
+												setApiBaseUrl(e.target.value);
+												setEndpointProbe({ state: "idle" });
+											}}
+											placeholder="https://api.example.com/v1"
+											className="w-full text-[13px] px-3 py-2 rounded border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[var(--color-fg)] placeholder:text-[var(--color-fg-3)] font-mono outline-none focus:border-[var(--color-accent)]"
+										/>
+										<div className="text-[10.5px] text-[var(--color-fg-3)] leading-relaxed">
+											{t("apiBaseUrlHint", lang)}
+										</div>
+										<div className="flex items-center gap-2 pt-1">
+											<button
+												type="button"
+												onClick={testEndpoint}
+												disabled={
+													endpointProbe.state === "testing" ||
+													!apiKey.trim() ||
+													!apiBaseUrl.trim() ||
+													!finalModel
+												}
+												className="inline-flex items-center gap-1.5 rounded border border-[var(--color-line-strong)] px-2.5 py-1 text-[11px] hover:bg-[var(--color-surface-2)] disabled:opacity-40"
+											>
+												{endpointProbe.state === "testing" ? (
+													<Loader2 size={11} className="animate-spin" />
+												) : (
+													<Wifi size={11} />
+												)}
+												{t("testConnection", lang)}
+											</button>
+											{endpointProbe.state === "ok" && (
+												<span className="text-[11px] text-green-600">
+													✓ {endpointProbe.message}
+												</span>
+											)}
+											{endpointProbe.state === "error" && (
+												<span className="text-[11px] text-red-500">
+													✗ {endpointProbe.message}
+												</span>
 											)}
 										</div>
-									)}
-							</Field>
+									</Field>
+								</>
+							) : (
+								<div className="space-y-1.5 rounded border border-[var(--color-line)] bg-[var(--color-surface-2)] px-3 py-2.5">
+									<div className="text-[12px] text-[var(--color-fg-2)]">
+										{t("credentialHostHint", lang)}
+									</div>
+									{!adapterChoice?.credential_ready &&
+										credentialDecision.canUseHost && (
+											<label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--color-fg-2)]">
+												<input
+													type="checkbox"
+													checked={useHostCredentials}
+													onChange={(event) =>
+														setUseHostCredentials(event.target.checked)
+													}
+												/>
+												{t("credentialHostUnverified", lang)}
+											</label>
+										)}
+								</div>
+							)}
 
 							<Field label={t("contactName", lang)} required>
 								<input

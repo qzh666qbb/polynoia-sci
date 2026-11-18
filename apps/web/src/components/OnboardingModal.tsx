@@ -349,9 +349,11 @@ export function OnboardingModal({ onClose, onAgentsChanged }: Props) {
 										label={t("install", lang)}
 										ok={p.installed}
 										value={
-											p.installed
-												? `${p.cli_path}${p.version ? ` · ${p.version}` : ""}`
-												: t("notFoundInPath", lang)
+											p.bundled
+												? t("bundledRuntime", lang)
+												: p.installed
+													? `${p.cli_path}${p.version ? ` · ${p.version}` : ""}`
+													: t("notFoundInPath", lang)
 										}
 									/>
 									<StatusRow

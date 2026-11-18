@@ -517,6 +517,7 @@ const ADAPTER_LABEL: Record<string, string> = {
 	opencoder: "OpenCode",
 	qwenCode: "Qwen Code",
 	deepseek: "DeepSeek Harness",
+	apiBridge: "自定义 API",
 };
 
 function summarizePayload(payload: unknown, lang: Lang): string {
