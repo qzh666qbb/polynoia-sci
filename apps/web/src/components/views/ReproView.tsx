@@ -38,7 +38,10 @@ import type {
 	ReproReproduceReport,
 	ReproSeverity,
 } from "../../lib/types";
+import { useScienceScope } from "../../lib/useScienceScope";
 import { useStore } from "../../store";
+import { ScopeChip } from "../ScopeChip";
+import { Select } from "../Select";
 
 const CATEGORY_KEY: Record<ReproDriftCategory, TKey> = {
 	data: "reproCategoryData",
@@ -176,7 +179,7 @@ function DriftBadges({ report }: { report: ReproDriftReport }) {
 						</div>
 						{states.length === 0 ? (
 							<span className="text-[10.5px] text-[var(--color-green)]">
-								{t("reproNoDrift", lang)}
+								{t("reproCategoryClean", lang)}
 							</span>
 						) : (
 							<div className="flex flex-wrap gap-1">
@@ -289,8 +292,6 @@ function MetricTable({ report }: { report: ReproReproduceReport["metrics"] }) {
 
 export function ReproView() {
 	const lang = useStore((s) => s.lang);
-	const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
-	const workspaces = useStore((s) => s.workspaces);
 
 	const [locks, setLocks] = useState<ReproLockRow[]>([]);
 	const [runs, setRuns] = useState<LineageRun[]>([]);
@@ -317,16 +318,15 @@ export function ReproView() {
 	const [importErr, setImportErr] = useState<string | null>(null);
 	const [importing, setImporting] = useState(false);
 
-	const wsId = activeWorkspaceId;
-	const wsName = workspaces.find((w) => w.id === activeWorkspaceId)?.name;
+	const { wsId, convId, params } = useScienceScope();
 
 	const reload = useCallback(async () => {
 		setLoading(true);
 		setErr(null);
 		try {
 			const [l, r] = await Promise.all([
-				api.listReproLocks({ workspaceId: wsId }),
-				api.listLineageRuns({ workspaceId: wsId }),
+				api.listReproLocks(params),
+				api.listLineageRuns(params),
 			]);
 			setLocks(l.locks);
 			setRuns(r.runs);
@@ -335,7 +335,7 @@ export function ReproView() {
 		} finally {
 			setLoading(false);
 		}
-	}, [wsId]);
+	}, [params]);
 
 	useEffect(() => {
 		void reload();
@@ -366,6 +366,7 @@ export function ReproView() {
 			const out = await api.createReproLock({
 				run_id: newRunId,
 				workspace_id: wsId,
+				conv_id: convId,
 				tolerance_mode: tolMode,
 				llm_metrics: llm,
 			});
@@ -387,6 +388,7 @@ export function ReproView() {
 			const r = await api.verifyReproLock({
 				run_id: selectedLock.run_id,
 				workspace_id: wsId,
+				conv_id: convId,
 				current_run_id: currentRunId || selectedLock.run_id,
 			});
 			setDrift(r);
@@ -404,6 +406,7 @@ export function ReproView() {
 			const r = await api.reproduceReproLock({
 				run_id: selectedLock.run_id,
 				workspace_id: wsId,
+				conv_id: convId,
 				fresh_run_id: freshRunId,
 			});
 			setRepro(r);
@@ -425,7 +428,7 @@ export function ReproView() {
 		}
 		setImporting(true);
 		try {
-			const out = await api.importReproLock(parsed, { workspaceId: wsId });
+			const out = await api.importReproLock(parsed, params);
 			await reload();
 			selectLock(out.lock.run_id);
 			setImportText("");
@@ -440,7 +443,7 @@ export function ReproView() {
 		if (!selectedLock) return;
 		if (!window.confirm(t("reproDeleteConfirm", lang))) return;
 		try {
-			await api.deleteReproLock(selectedLock.run_id, { workspaceId: wsId });
+			await api.deleteReproLock(selectedLock.run_id, params);
 			setSelectedRunId(null);
 			setDrift(null);
 			setRepro(null);
@@ -476,11 +479,7 @@ export function ReproView() {
 					>
 						<RefreshCw size={14} />
 					</button>
-					<span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] text-[12px] text-[var(--color-fg-2)] max-w-[220px]">
-						<span className="truncate">
-							{wsName ?? t("lineageNoWorkspaceShort", lang)}
-						</span>
-					</span>
+					<ScopeChip />
 				</div>
 			</div>
 
@@ -506,14 +505,14 @@ export function ReproView() {
 						</div>
 						{runs.length === 0 ? (
 							<p className="text-[11.5px] text-[var(--color-fg-3)]">
-								{wsId ? t("reproNoRuns", lang) : t("reproNoWorkspace", lang)}
+								{wsId || convId ? t("reproNoRuns", lang) : t("reproNoWorkspace", lang)}
 							</p>
 						) : (
 							<div className="space-y-2">
-								<select
+								<Select
 									value={newRunId}
 									onChange={(e) => setNewRunId(e.target.value)}
-									className={inputCls}
+									className="w-full"
 									aria-label={t("reproSelectRun", lang)}
 								>
 									<option value="">{t("reproSelectRun", lang)}</option>
@@ -522,7 +521,7 @@ export function ReproView() {
 											{o.label}
 										</option>
 									))}
-								</select>
+								</Select>
 								<Segmented
 									value={tolMode}
 									onChange={(v) => setTolMode(v as "cpu" | "gpu")}
@@ -563,7 +562,7 @@ export function ReproView() {
 							</div>
 						) : locks.length === 0 ? (
 							<p className="text-[11.5px] text-[var(--color-fg-3)] py-4 text-center">
-								{wsId ? t("reproEmpty", lang) : t("reproNoWorkspace", lang)}
+								{wsId || convId ? t("reproEmpty", lang) : t("reproNoWorkspace", lang)}
 							</p>
 						) : (
 							<ul className="space-y-1.5">
@@ -648,14 +647,14 @@ export function ReproView() {
 									<div className="flex-1" />
 									<button
 										type="button"
-										onClick={() => api.exportReproLock(selectedLock.run_id, "json", { workspaceId: wsId })}
+										onClick={() => api.exportReproLock(selectedLock.run_id, "json", params)}
 										className={btnCls}
 									>
 										<Download size={13} /> JSON
 									</button>
 									<button
 										type="button"
-										onClick={() => api.exportReproLock(selectedLock.run_id, "html", { workspaceId: wsId })}
+										onClick={() => api.exportReproLock(selectedLock.run_id, "html", params)}
 										className={btnCls}
 									>
 										<Download size={13} /> {t("reproExportHtml", lang)}
@@ -720,10 +719,10 @@ export function ReproView() {
 									<h3 className="text-[12.5px] font-medium text-[var(--color-fg-2)]">
 										{t("reproVerify", lang)}
 									</h3>
-									<select
+									<Select
 										value={currentRunId}
 										onChange={(e) => setCurrentRunId(e.target.value)}
-										className={`${inputCls} !w-auto max-w-[240px]`}
+										className="max-w-[240px]"
 										aria-label={t("reproCurrentRun", lang)}
 									>
 										{runOptions.map((o) => (
@@ -731,7 +730,7 @@ export function ReproView() {
 												{o.label}
 											</option>
 										))}
-									</select>
+									</Select>
 									<button
 										type="button"
 										onClick={() => void doVerify()}
@@ -774,10 +773,10 @@ export function ReproView() {
 									<h3 className="text-[12.5px] font-medium text-[var(--color-fg-2)]">
 										{t("reproReproduce", lang)}
 									</h3>
-									<select
+									<Select
 										value={freshRunId}
 										onChange={(e) => setFreshRunId(e.target.value)}
-										className={`${inputCls} !w-auto max-w-[240px]`}
+										className="max-w-[240px]"
 										aria-label={t("reproFreshRun", lang)}
 									>
 										<option value="">{t("reproFreshRun", lang)}</option>
@@ -786,7 +785,7 @@ export function ReproView() {
 												{o.label}
 											</option>
 										))}
-									</select>
+									</Select>
 									<button
 										type="button"
 										onClick={() => void doReproduce()}

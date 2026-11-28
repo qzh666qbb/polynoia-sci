@@ -28,6 +28,7 @@ export function ContactsView() {
 	const agents = useStore((s) => s.agents);
 	const lang = useStore((s) => s.lang);
 	const openAgentDetail = useStore((s) => s.openAgentDetail);
+	const setAdapterManagerOpen = useStore((s) => s.setAdapterManagerOpen);
 	const [newContactOpen, setNewContactOpen] = useState(false);
 	const [roleLibOpen, setRoleLibOpen] = useState(false);
 
@@ -126,7 +127,7 @@ export function ContactsView() {
 			{newContactOpen && (
 				<NewContactModal
 					onClose={() => setNewContactOpen(false)}
-					onOpenAdapterManager={() => setNewContactOpen(false)}
+					onOpenAdapterManager={() => setAdapterManagerOpen(true)}
 					onCreated={async () => {
 						await refreshAgents();
 						setNewContactOpen(false);

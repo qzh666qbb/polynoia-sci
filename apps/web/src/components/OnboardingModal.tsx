@@ -510,9 +510,9 @@ function ServerSection() {
 				onClick={() => setExpanded((v) => !v)}
 				className="w-full flex items-center gap-2 text-[12px] text-[var(--color-fg-3)] hover:text-[var(--color-fg)] transition-colors"
 			>
-				<Server size={12} />
-				<span>{t("server", lang)}</span>
-				<span className="ml-auto text-[10.5px] text-[var(--color-fg-4)] font-mono">
+				<Server size={12} className="flex-shrink-0" />
+				<span className="flex-shrink-0">{t("server", lang)}</span>
+				<span className="ml-auto min-w-0 truncate text-[10.5px] text-[var(--color-fg-4)] font-mono">
 					{mode === "embedded"
 						? "embedded"
 						: mode === "shared"
@@ -521,7 +521,7 @@ function ServerSection() {
 				</span>
 				<ChevronDown
 					size={11}
-					className={`transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}
+					className={`flex-shrink-0 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}
 				/>
 			</button>
 			{expanded && (

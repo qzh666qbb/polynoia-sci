@@ -36,6 +36,11 @@ dev = [
     "mypy>=1.13.0",
     "datamodel-code-generator>=0.26.0",
 ]
+# Local OCR for scanned PDF pages (spec 09 §9.10). Models ship inside the
+# wheel — zero runtime download, local-first. Lazy-imported by research/ocr.py.
+local-ocr = [
+    "rapidocr>=3.10.0",
+]
 
 [build-system]
 requires = ["hatchling"]

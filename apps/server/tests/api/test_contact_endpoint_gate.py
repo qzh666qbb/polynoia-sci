@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 
-from polynoia.api.contacts_routes import create_contact, list_agents
+from polynoia.api.contacts_routes import create_contact, list_agents, update_contact
 from polynoia.api.onboarding import ADAPTER_CANDIDATES, credential_state
 from polynoia.storage import repo as storage_repo
 from polynoia.storage.bootstrap import bootstrap_db
@@ -171,3 +171,50 @@ async def test_api_bridge_contact_without_endpoint_rejected(api_bridge_no_cli) -
             }
         )
     assert ei.value.status_code == 400
+
+
+# ── cheap_model: the contact-level cheap tier for dispatch model routing ──
+
+
+@pytest.mark.asyncio
+async def test_cheap_model_roundtrip_create_patch_clear(api_bridge_no_cli) -> None:
+    created = await create_contact(
+        {
+            "adapter_id": "apiBridge",
+            "name": "双档API",
+            "model": "gpt-5.4",
+            "cheap_model": "gpt-5.4-mini",
+            "api_key": "sk-contact",
+            "api_base_url": "https://proxy.example/v1",
+        }
+    )
+    contact = created["contact"]
+    assert contact["setup"]["cheap_model"] == "gpt-5.4-mini"
+    contact_id = contact["id"]
+
+    updated = await update_contact(contact_id, {"cheap_model": "gpt-5.4-nano"})
+    assert updated["contact"]["setup"]["cheap_model"] == "gpt-5.4-nano"
+    # The primary model is untouched by a cheap-tier edit.
+    assert updated["contact"]["setup"]["model"] == "gpt-5.4"
+
+    cleared = await update_contact(contact_id, {"cheap_model": ""})
+    assert cleared["contact"]["setup"]["cheap_model"] is None
+
+    # Persisted shape survives a fresh DB read (not just the in-memory echo).
+    agents = await list_agents()
+    row = next(a for a in agents if a["id"] == contact_id)
+    assert row["setup"]["cheap_model"] is None
+
+
+@pytest.mark.asyncio
+async def test_cheap_model_optional_on_create(api_bridge_no_cli) -> None:
+    created = await create_contact(
+        {
+            "adapter_id": "apiBridge",
+            "name": "单档API",
+            "model": "gpt-5.4-mini",
+            "api_key": "sk-contact",
+            "api_base_url": "https://proxy.example/v1",
+        }
+    )
+    assert created["contact"]["setup"]["cheap_model"] is None

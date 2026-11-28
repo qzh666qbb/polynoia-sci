@@ -1,5 +1,6 @@
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { ActivityRail } from "./components/ActivityRail";
 import { CenterTabs } from "./components/CenterTabs";
 import { ChatPane } from "./components/ChatPane";
 import { ChatSearchOverlay } from "./components/ChatSearchOverlay";
@@ -8,6 +9,7 @@ import { ConnectingSplash } from "./components/ConnectingSplash";
 import { ConvRolesModal } from "./components/ConvRolesModal";
 import { DesktopPreparing } from "./components/DesktopPreparing";
 import { MobilePreviewSheet } from "./components/MobilePreviewSheet";
+import { OnboardingModal } from "./components/OnboardingModal";
 import { RightDrawer } from "./components/RightDrawer";
 import { ServerUnreachable } from "./components/ServerUnreachable";
 import { Sidebar } from "./components/Sidebar";
@@ -16,6 +18,7 @@ import { PreviewPane } from "./components/preview/PreviewPane";
 import { ArchiveView } from "./components/views/ArchiveView";
 import { ContactsView } from "./components/views/ContactsView";
 import { CreateHubView } from "./components/views/CreateHubView";
+import { GovernanceView } from "./components/views/GovernanceView";
 import { InboxView } from "./components/views/InboxView";
 import { LineageView } from "./components/views/LineageView";
 import { LiteratureView } from "./components/views/LiteratureView";
@@ -52,6 +55,8 @@ export function App() {
 	// active conv. PreviewPane's conv-only bits degrade gracefully (null/false).
 	const previewWsId = useStore((s) => s.preview.data?.workspaceId ?? null);
 	const toggleSidebar = useStore((s) => s.toggleSidebar);
+	const adapterManagerOpen = useStore((s) => s.adapterManagerOpen);
+	const setAdapterManagerOpen = useStore((s) => s.setAdapterManagerOpen);
 	const openMembersList = useStore((s) => s.openMembersList);
 	const resetCenterTabs = useStore((s) => s.resetCenterTabs);
 	const lang = useStore((s) => s.lang);
@@ -515,6 +520,9 @@ export function App() {
 		if (view === "quality") {
 			return <QualityPanel />;
 		}
+		if (view === "governance") {
+			return <GovernanceView />;
+		}
 		if (view === "contacts") {
 			return <ContactsView />;
 		}
@@ -688,15 +696,19 @@ export function App() {
 				height: "calc(100dvh - var(--conn-h, 0px))",
 			}}
 		>
-			{/* Sidebar self-manages full vs collapsed icon-rail (reads
-          sidebarCollapsed internally) — always mounted. */}
-			<Sidebar
-				activeConvId={activeConv?.id ?? null}
-				onSelectConv={(id, members, title) => {
-					setActiveConv({ id, members, title });
-					setView("chat");
-				}}
-			/>
+			{/* Persistent page-switching rail; the conversation sidebar sits to its
+          right and only exists on conversation views — research / governance
+          pages get the full width instead of an unrelated conv list. */}
+			<ActivityRail />
+			{(view === "inbox" || view === "chat") && (
+				<Sidebar
+					activeConvId={activeConv?.id ?? null}
+					onSelectConv={(id, members, title) => {
+						setActiveConv({ id, members, title });
+						setView("chat");
+					}}
+				/>
+			)}
 			{renderMain()}
 			{previewOpen && view === "chat" && (activeConv || previewWsId) && (
 				<PreviewPane />
@@ -705,6 +717,22 @@ export function App() {
           mounted so it can be opened from anywhere — sidebar, chat header,
           message bubble, roles modal. */}
 			<RightDrawer />
+			{/* Adapter manager — single global mount so the rail gear works from
+          any view, including ones where the sidebar is not rendered. */}
+			{adapterManagerOpen && (
+				<OnboardingModal
+					onClose={() => setAdapterManagerOpen(false)}
+					onAgentsChanged={async () => {
+						try {
+							const list = await api.agents();
+							useStore.setState({ agents: list });
+						} catch {
+							// ignore
+						}
+						window.dispatchEvent(new CustomEvent("polynoia:adapters-changed"));
+					}}
+				/>
+			)}
 			{/* Search overlay — Cmd+K global hotkey + header 🔍 button */}
 			<ChatSearchOverlay />
 			{globalContactModals}

@@ -1487,7 +1487,12 @@ class _DispatchTool(_ToolBase):
         "  · agent — teammate's display name (e.g. 顾屿 / 沈昭 / 苏念)\n"
         "  · label — ≤20-char card label shown in the UI lane header\n"
         "  · note  — the COMPLETE, self-contained prompt for that teammate "
-        "(they don't see your reasoning — spell out the spec)\n\n"
+        "(they don't see your reasoning — spell out the spec)\n"
+        "  · model_tier — optional 'cheap' to run this task on the teammate's "
+        "configured cheap model (literature search / evidence summarizing / "
+        "format checks). Omit or 'strong' for outline / writing / review work. "
+        "If the teammate has no cheap model configured the platform falls back "
+        "to their default model and marks the lane honestly.\n\n"
         "All tasks run CONCURRENTLY. This call returns immediately with "
         "task_ids (fire-and-forget) — do NOT wait for results; the "
         "teammates' work streams into the conversation as parallel lanes. "
@@ -1553,6 +1558,17 @@ class _DispatchTool(_ToolBase):
                         "note": {
                             "type": "string",
                             "description": 'Complete self-contained prompt, PLAIN PROSE. Describe shapes in words (from/to/amount: int) — do NOT embed {"..."} JSON literals; the quotes break this call.',
+                        },
+                        "model_tier": {
+                            "type": "string",
+                            "enum": ["strong", "cheap"],
+                            "description": (
+                                "Optional model tier for THIS task. 'cheap' routes to "
+                                "the teammate's configured cheap model — use it for "
+                                "search / evidence summarizing / format checks. "
+                                "Default 'strong' (outline / writing / review). Falls "
+                                "back to the default model when no cheap model is set."
+                            ),
                         },
                     },
                     "required": ["agent", "note"],
@@ -3308,7 +3324,10 @@ class _SearchLiteratureTool(_ToolBase):
         "to GROUND literature reviews, related-work sections and answers in the "
         "actual uploaded papers before writing. Every empirical claim you write "
         "should bind to a hit's chunk_id (evidence block = paper + page + chunk); "
-        "cite title + page, and mark unsupported claims [待补证据]. Set "
+        "cite title + page, and mark unsupported claims [待补证据]. Hits carry a "
+        "kind (text|ocr|figure|table); figure/table hits include asset_path and a "
+        "model-generated caption — treat captions as leads, re-check the original "
+        "image/table before citing any number. Set "
         "detect_contradictions=true for an optional conflicting-evidence pass. "
         "Searches the current project by default; set all_projects=true for the "
         "whole library. Requires a built vector index (literature view → RAG "

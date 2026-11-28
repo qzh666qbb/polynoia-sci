@@ -14,6 +14,17 @@ import pymupdf
 
 MAX_TEXT_CHARS = 2_000_000
 
+# A page with fewer than this many non-whitespace characters is treated as a
+# scanned/image page and handed to OCR (spec 09 §9.6; threshold §9.9.5). Text
+# pages are never overwritten — OCR only fills pages that have no usable text.
+EMPTY_PAGE_CHARS = 20
+
+
+def is_text_empty(text: str) -> bool:
+    """True when a PDF page carries no usable extracted text (scan candidate)."""
+    return len(text.strip()) < EMPTY_PAGE_CHARS
+
+
 _DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>]+)", re.IGNORECASE)
 _YEAR_RE = re.compile(r"\b(19|20)\d{2}\b")
 

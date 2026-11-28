@@ -47,13 +47,13 @@ import {
 	sweepArtifactKind,
 } from "../../lib/sweep";
 import type { LineageRun } from "../../lib/types";
+import { useScienceScope } from "../../lib/useScienceScope";
 import { useStore } from "../../store";
+import { ScopeChip } from "../ScopeChip";
+import { Select } from "../Select";
 
 const CELL_CAP = 200;
 const HEAT_CAP = 50;
-
-const inputCls =
-	"px-2.5 py-1.5 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[12px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)] transition-colors";
 
 const DIFF_STATUS_KEY: Record<DiffStatus, TKey> = {
 	same: "runsDiffSame",
@@ -217,10 +217,10 @@ function RunPicker({
 	placeholder: string;
 }) {
 	return (
-		<select
+		<Select
 			value={value ?? ""}
 			onChange={(e) => onChange(e.target.value)}
-			className={`${inputCls} max-w-[240px]`}
+			className="max-w-[240px]"
 		>
 			<option value="" disabled>
 				{placeholder}
@@ -230,7 +230,7 @@ function RunPicker({
 					{r.label} · {r.run_id.slice(0, 10)}
 				</option>
 			))}
-		</select>
+		</Select>
 	);
 }
 
@@ -241,8 +241,6 @@ type Artifact =
 
 export function RunsView() {
 	const lang = useStore((s) => s.lang);
-	const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
-	const workspaces = useStore((s) => s.workspaces);
 
 	const [runs, setRuns] = useState<LineageRun[]>([]);
 	const [artifacts, setArtifacts] = useState<{ name: string; path: string }[]>(
@@ -257,15 +255,14 @@ export function RunsView() {
 	const [artifact, setArtifact] = useState<Artifact | null>(null);
 	const [artifactLoading, setArtifactLoading] = useState(false);
 
-	const wsId = activeWorkspaceId;
-	const wsName = workspaces.find((w) => w.id === activeWorkspaceId)?.name;
+	const { wsId, convId, params } = useScienceScope();
 
 	const reload = useCallback(async () => {
 		setLoading(true);
 		setErr(null);
 		try {
 			const [r, files] = await Promise.all([
-				api.listLineageRuns({ workspaceId: wsId }),
+				api.listLineageRuns(params),
 				wsId
 					? api.workspaceFiles(wsId, "analysis").catch(() => null)
 					: Promise.resolve(null),
@@ -281,7 +278,7 @@ export function RunsView() {
 		} finally {
 			setLoading(false);
 		}
-	}, [wsId]);
+	}, [params, wsId]);
 
 	useEffect(() => {
 		void reload();
@@ -413,11 +410,7 @@ export function RunsView() {
 							},
 						]}
 					/>
-					<span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] text-[12px] text-[var(--color-fg-2)] max-w-[220px]">
-						<span className="truncate">
-							{wsName ?? t("lineageNoWorkspaceShort", lang)}
-						</span>
-					</span>
+					<ScopeChip />
 				</div>
 			</div>
 
@@ -434,7 +427,7 @@ export function RunsView() {
 						{err && <ErrBox text={err} />}
 						{loading ? (
 							<Skeleton />
-						) : !wsId ? (
+						) : !wsId && !convId ? (
 							<EmptyState
 								icon={
 									<SlidersHorizontal

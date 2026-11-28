@@ -117,11 +117,20 @@ def test_downstream_impact_walks_the_whole_chain() -> None:
     assert set(res["reachable"]) == {"r1", "f2", "r2", "f3", "r3", "f4"}
     assert res["depths"]["f4"] == 6
     assert res["label"] == LINEAGE_LABEL
+    assert {(e["src"], e["dst"]) for e in res["edges"]} == {
+        ("f1", "r1"), ("r1", "f2"), ("f2", "r2"),
+        ("r2", "f3"), ("f3", "r3"), ("r3", "f4"),
+    }
 
 
 def test_upstream_impact_reverses() -> None:
     res = impact(build_lineage(LEDGER), "f4", direction="upstream")
     assert set(res["reachable"]) == {"r3", "f3", "r2", "f2", "r1", "f1"}
+    # Edges keep their original src→dst flow even when walked upstream.
+    assert {(e["src"], e["dst"]) for e in res["edges"]} == {
+        ("f1", "r1"), ("r1", "f2"), ("f2", "r2"),
+        ("r2", "f3"), ("f3", "r3"), ("r3", "f4"),
+    }
 
 
 def test_max_depth_truncates_honestly() -> None:

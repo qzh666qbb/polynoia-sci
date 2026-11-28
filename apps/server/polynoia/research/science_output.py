@@ -123,7 +123,7 @@ def _caliber(value: Any, method: str) -> tuple[str, str]:
     if method == "llm-judge":
         return "info", "LLM 评审(非确定性)"
     if method == "gold-label":
-        return "ok", "人工金标签"
+        return "ok", "给定金标签"
     return "info", ""
 
 

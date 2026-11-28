@@ -291,9 +291,9 @@ export function AskFormsPanel({ convId, members, getWs }: Props) {
 				onClick={() => setCollapsed((c) => !c)}
 				className="w-full flex items-center gap-2 py-0.5 text-[10.5px] font-mono uppercase tracking-[0.22em] text-[var(--color-accent)] font-medium hover:opacity-80"
 			>
-				<MessageCircleQuestion size={11} />
-				<span>Awaiting your input · {list.length}</span>
-				<span className="ml-auto inline-flex items-center gap-0.5 normal-case tracking-normal text-[var(--color-fg-3)]">
+				<MessageCircleQuestion size={11} className="flex-shrink-0" />
+				<span className="min-w-0 truncate">Awaiting your input · {list.length}</span>
+				<span className="ml-auto inline-flex flex-shrink-0 items-center gap-0.5 normal-case tracking-normal text-[var(--color-fg-3)]">
 					{collapsed ? t("expandToAnswer", lang) : t("collapse", lang)}
 					{collapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
 				</span>

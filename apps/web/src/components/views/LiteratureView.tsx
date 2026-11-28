@@ -11,12 +11,17 @@ import {
 	BookOpen,
 	Database,
 	Download,
+	Eye,
 	FileText,
+	Image as ImageIcon,
+	LayoutTemplate,
 	Loader2,
 	RefreshCw,
+	ScanText,
 	Search,
 	Settings2,
 	Sparkles,
+	Table,
 	Trash2,
 	Upload,
 	X,
@@ -28,11 +33,17 @@ import type {
 	EmbeddingConfigView,
 	IndexStatus,
 	Literature,
+	LiteratureChunkKind,
 	LiteratureSearchHit,
 	LiteratureStatus,
+	OcrConfigView,
+	VisionConfigView,
 } from "../../lib/types";
 import { useStore } from "../../store";
+import { Select } from "../Select";
+import { FigureThumb, KindBadge } from "../parts/LiteratureHitsCard";
 import { PdfViewer } from "../preview/PdfViewer";
+import { VenueTemplatesPanel } from "./VenueTemplatesPanel";
 
 const STATUSES: LiteratureStatus[] = [
 	"unread",
@@ -123,6 +134,7 @@ export function LiteratureView() {
 	const [items, setItems] = useState<Literature[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [err, setErr] = useState<string | null>(null);
+	const [section, setSection] = useState<"library" | "templates">("library");
 	const [scope, setScope] = useState<"project" | "all">("project");
 	const [q, setQ] = useState("");
 	const [debouncedQ, setDebouncedQ] = useState("");
@@ -151,7 +163,9 @@ export function LiteratureView() {
 		return () => window.clearTimeout(timer);
 	}, [q]);
 
+	const reloadSeq = useRef(0);
 	const reload = useCallback(async () => {
+		const seq = ++reloadSeq.current;
 		setLoading(true);
 		setErr(null);
 		try {
@@ -161,11 +175,13 @@ export function LiteratureView() {
 				tag: tagFilter || undefined,
 				q: debouncedQ || undefined,
 			});
+			if (seq !== reloadSeq.current) return;
 			setItems(list);
 		} catch (e) {
+			if (seq !== reloadSeq.current) return;
 			setErr(String(e instanceof Error ? e.message : e));
 		} finally {
-			setLoading(false);
+			if (seq === reloadSeq.current) setLoading(false);
 		}
 	}, [wsId, statusFilter, tagFilter, debouncedQ]);
 
@@ -257,6 +273,7 @@ export function LiteratureView() {
 	useEffect(() => {
 		if (!literatureFocus) return;
 		const { id, page } = literatureFocus;
+		setSection("library");
 		setAskMode(false);
 		setScope("all");
 		setSelectedId(id);
@@ -340,6 +357,24 @@ export function LiteratureView() {
 				</div>
 				<div className="flex items-center gap-2 px-5 pb-3 flex-wrap">
 					<Segmented
+						value={section}
+						onChange={(v) => setSection(v as "library" | "templates")}
+						options={[
+							{
+								value: "library",
+								label: t("libraryTab", lang),
+								icon: <BookOpen size={12} />,
+							},
+							{
+								value: "templates",
+								label: t("templatesTab", lang),
+								icon: <LayoutTemplate size={12} />,
+							},
+						]}
+					/>
+					{section === "library" && (
+					<>
+					<Segmented
 						value={askMode ? "ask" : "list"}
 						onChange={(v) => setAskMode(v === "ask")}
 						options={[
@@ -378,10 +413,9 @@ export function LiteratureView() {
 							className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[12px] text-[var(--color-fg)] placeholder:text-[var(--color-fg-4)] outline-none focus:border-[var(--color-accent)] transition-colors"
 						/>
 					</div>
-					<select
+					<Select
 						value={statusFilter}
 						onChange={(e) => setStatusFilter(e.target.value)}
-						className="px-2.5 py-1.5 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[12px] text-[var(--color-fg-2)] cursor-pointer outline-none focus:border-[var(--color-accent)] transition-colors"
 					>
 						<option value="">{t("allStatuses", lang)}</option>
 						{STATUSES.map((s) => (
@@ -389,12 +423,12 @@ export function LiteratureView() {
 								{t(STATUS_KEY[s], lang)}
 							</option>
 						))}
-					</select>
+					</Select>
 					{allTags.length > 0 && (
-						<select
+						<Select
 							value={tagFilter}
 							onChange={(e) => setTagFilter(e.target.value)}
-							className="px-2.5 py-1.5 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[12px] text-[var(--color-fg-2)] cursor-pointer outline-none focus:border-[var(--color-accent)] transition-colors"
+							className="max-w-[200px]"
 						>
 							<option value="">
 								{t("literatureTags", lang)}: {t("all", lang)}
@@ -404,14 +438,18 @@ export function LiteratureView() {
 									{tag}
 								</option>
 							))}
-						</select>
+						</Select>
+					)}
+					</>
 					)}
 				</div>
 			</div>
 
 			{/* Body */}
 			<div className="flex-1 flex min-h-0">
-				{askMode ? (
+				{section === "templates" ? (
+					<VenueTemplatesPanel />
+				) : askMode ? (
 					<AskPanel
 						query={askQuery}
 						onQueryChange={setAskQuery}
@@ -676,6 +714,7 @@ function AskPanel({
 									<span className="text-[13px] font-medium text-[var(--color-fg)] truncate flex-1">
 										{hit.title}
 									</span>
+									<KindBadge kind={hit.kind} />
 									{hit.page != null && (
 										<span className="px-1.5 py-0.5 rounded bg-[var(--color-surface-3)] text-[10px] text-[var(--color-fg-2)] flex-shrink-0">
 											p.{hit.page}
@@ -692,9 +731,22 @@ function AskPanel({
 									{hit.authors.join(", ") || "—"}
 									{hit.year ? ` · ${hit.year}` : ""}
 								</div>
+								{hit.kind === "figure" && hit.asset_path && (
+									<div className="mb-1.5">
+										<FigureThumb
+											literatureId={hit.literature_id}
+											assetPath={hit.asset_path}
+										/>
+									</div>
+								)}
 								<p className="text-[12px] text-[var(--color-fg-2)] leading-relaxed line-clamp-3">
 									{hit.content}
 								</p>
+								{(hit.kind === "figure" || hit.kind === "table") && (
+									<div className="text-[10.5px] text-[var(--color-fg-4)] mt-1 italic">
+										{t("figureCaptionNote", lang)}
+									</div>
+								)}
 							</button>
 						</li>
 					))}
@@ -721,10 +773,26 @@ function DetailPanel({
 	const [notes, setNotes] = useState(item.notes);
 	const [tagInput, setTagInput] = useState("");
 	const [saving, setSaving] = useState(false);
+	const [reparsing, setReparsing] = useState(false);
+	const [reparseMsg, setReparseMsg] = useState<string | null>(null);
 
 	const patch = async (fields: Record<string, unknown>) => {
 		await api.updateLiterature(item.id, fields);
 		await onChanged();
+	};
+
+	const onReparse = async () => {
+		setReparsing(true);
+		setReparseMsg(null);
+		try {
+			await api.reparseLiterature(item.id);
+			setReparseMsg(t("reparseStarted", lang));
+			await onChanged();
+		} catch (e) {
+			setReparseMsg(String(e instanceof Error ? e.message : e));
+		} finally {
+			setReparsing(false);
+		}
 	};
 
 	const addTag = async () => {
@@ -858,6 +926,58 @@ function DetailPanel({
 						{t("save", lang)}
 					</button>
 				</div>
+
+				{/* Multimodal parse stats + reparse (spec 09 §9.5) */}
+				{item.pdf_path && (
+					<div>
+						<div className={labelCls}>{t("parseStats", lang)}</div>
+						{item.parse_stats && (
+							<div className="flex gap-1.5 flex-wrap mb-1.5">
+								{(
+									[
+										[<ScanText size={11} key="o" />, t("parseOcrPages", lang), item.parse_stats.ocr_pages],
+										[<ImageIcon size={11} key="f" />, t("parseFigures", lang), item.parse_stats.figures],
+										[<Table size={11} key="t" />, t("parseTables", lang), item.parse_stats.tables],
+									] as [ReactNode, string, number][]
+								).map(([icon, label, value]) => (
+									<span
+										key={label}
+										className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--color-surface-2)] text-[11px] text-[var(--color-fg-2)]"
+									>
+										{icon}
+										<span className="text-[var(--color-fg-3)]">{label}</span>
+										<span className="tabular font-medium text-[var(--color-fg)]">
+											{value}
+										</span>
+									</span>
+								))}
+							</div>
+						)}
+						<div className="text-[10.5px] text-[var(--color-fg-4)] mb-1.5">
+							{t("reparseHint", lang)}
+						</div>
+						<div className="flex items-center gap-2">
+							<button
+								type="button"
+								disabled={reparsing}
+								onClick={() => void onReparse()}
+								className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11.5px] border border-[var(--color-line)] text-[var(--color-fg-2)] hover:bg-[var(--color-surface-2)] disabled:opacity-50 transition-colors"
+							>
+								{reparsing ? (
+									<Loader2 size={11} className="animate-spin" />
+								) : (
+									<RefreshCw size={11} />
+								)}
+								{reparsing ? t("reparsing", lang) : t("reparse", lang)}
+							</button>
+							{reparseMsg && (
+								<span className="text-[11px] text-[var(--color-fg-3)] truncate">
+									{reparseMsg}
+								</span>
+							)}
+						</div>
+					</div>
+				)}
 
 				{/* Actions */}
 				<div className="flex gap-2 pt-1">
@@ -1016,6 +1136,7 @@ function EmbeddingSettingsModal({
 		}
 	};
 
+	const [tab, setTab] = useState<"embed" | "multimodal">("embed");
 	const running = indexStatus?.job.state === "running";
 	const labelCls = "text-[11px] font-medium text-[var(--color-fg-3)]";
 
@@ -1045,6 +1166,26 @@ function EmbeddingSettingsModal({
 					</button>
 				</div>
 
+				{/* Settings tabs: embedding/index vs multimodal parse (spec 09 §9.5) */}
+				<div className="flex gap-1 px-5 pt-3 flex-shrink-0">
+					{(
+						[
+							["embed", "embedTab"],
+							["multimodal", "multimodalTab"],
+						] as const
+					).map(([key, labelKey]) => (
+						<button
+							key={key}
+							type="button"
+							onClick={() => setTab(key)}
+							className={`px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors ${tab === key ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)]" : "text-[var(--color-fg-3)] hover:bg-[var(--color-surface-2)]"}`}
+						>
+							{t(labelKey, lang)}
+						</button>
+					))}
+				</div>
+
+				{tab === "embed" ? (
 				<div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
 					{/* Mode picker */}
 					<div>
@@ -1087,17 +1228,17 @@ function EmbeddingSettingsModal({
 					{mode === "local" ? (
 						<div className="space-y-1.5">
 							<div className={labelCls}>{t("embedModel", lang)}</div>
-							<select
+							<Select
 								value={localModel}
 								onChange={(e) => setLocalModel(e.target.value)}
-								className={`${inputCls} cursor-pointer`}
+								className="w-full"
 							>
 								{(cfg?.models ?? []).map((m) => (
 									<option key={m.id} value={m.id}>
 										{m.label}
 									</option>
 								))}
-							</select>
+							</Select>
 							{cfg && !cfg.local_available && (
 								<div className="text-[11px] text-[var(--color-amber)]">
 									{t("embedLocalMissing", lang)}
@@ -1240,6 +1381,295 @@ function EmbeddingSettingsModal({
 						</button>
 					</div>
 				</div>
+				) : (
+				<div className="flex-1 overflow-y-auto px-5 py-4">
+					<MultimodalSettingsPanel />
+				</div>
+				)}
+			</div>
+		</div>
+	);
+}
+
+/** Multimodal parse settings (spec 09 §9.5): scan OCR mode + figure vision model.
+ * Self-contained panel inside the RAG settings modal's "多模态" tab. OCR test
+ * persists the selected mode first (the backend probe reads stored config);
+ * vision test accepts unsaved fields. The vision key is write-only. */
+function MultimodalSettingsPanel() {
+	const lang = useStore((s) => s.lang);
+	const [ocrCfg, setOcrCfg] = useState<OcrConfigView | null>(null);
+	const [ocrMode, setOcrMode] = useState<"off" | "local" | "vision">("off");
+	const [visCfg, setVisCfg] = useState<VisionConfigView | null>(null);
+	const [visBaseUrl, setVisBaseUrl] = useState("");
+	const [visModel, setVisModel] = useState("");
+	const [visKey, setVisKey] = useState("");
+	const [busy, setBusy] = useState<
+		"ocr-test" | "ocr-save" | "vis-test" | "vis-save" | null
+	>(null);
+	const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+	const errText = (e: unknown) => String(e instanceof Error ? e.message : e);
+
+	useEffect(() => {
+		api
+			.getOcrConfig()
+			.then((c) => {
+				setOcrCfg(c);
+				setOcrMode(c.mode);
+			})
+			.catch((e) => setMsg({ ok: false, text: String(e) }));
+		api
+			.getVisionConfig()
+			.then((c) => {
+				setVisCfg(c);
+				setVisBaseUrl(c.api_base_url);
+				setVisModel(c.api_model);
+			})
+			.catch((e) => setMsg({ ok: false, text: String(e) }));
+	}, []);
+
+	const visBody = () => ({
+		api_base_url: visBaseUrl,
+		api_model: visModel,
+		...(visKey ? { api_key: visKey } : {}),
+	});
+
+	const onOcrSave = async () => {
+		setBusy("ocr-save");
+		setMsg(null);
+		try {
+			setOcrCfg(await api.updateOcrConfig({ mode: ocrMode }));
+			setMsg({ ok: true, text: t("save", lang) });
+		} catch (e) {
+			setMsg({ ok: false, text: errText(e) });
+		} finally {
+			setBusy(null);
+		}
+	};
+
+	const onOcrTest = async () => {
+		setBusy("ocr-test");
+		setMsg(null);
+		try {
+			setOcrCfg(await api.updateOcrConfig({ mode: ocrMode }));
+			const r = await api.testOcrConfig();
+			setMsg({
+				ok: true,
+				text: r.sample
+					? `${t("ocrTestOk", lang)} · ${r.sample}`
+					: t("ocrTestOk", lang),
+			});
+		} catch (e) {
+			setMsg({ ok: false, text: errText(e) });
+		} finally {
+			setBusy(null);
+		}
+	};
+
+	const onVisSave = async () => {
+		setBusy("vis-save");
+		setMsg(null);
+		try {
+			setVisCfg(await api.updateVisionConfig(visBody()));
+			setVisKey("");
+			setMsg({ ok: true, text: t("save", lang) });
+		} catch (e) {
+			setMsg({ ok: false, text: errText(e) });
+		} finally {
+			setBusy(null);
+		}
+	};
+
+	const onVisTest = async () => {
+		setBusy("vis-test");
+		setMsg(null);
+		try {
+			const r = await api.testVisionConfig(visBody());
+			setMsg({ ok: true, text: `${t("visionTestOk", lang)} · ${r.model}` });
+		} catch (e) {
+			setMsg({ ok: false, text: errText(e) });
+		} finally {
+			setBusy(null);
+		}
+	};
+
+	const labelCls = "text-[11px] font-medium text-[var(--color-fg-3)]";
+	const btnCls =
+		"inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] border border-[var(--color-line)] text-[var(--color-fg-2)] hover:bg-[var(--color-surface-2)] disabled:opacity-50 transition-colors";
+	const saveCls =
+		"inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-dim)] disabled:opacity-50 transition-colors press-down";
+
+	return (
+		<div className="space-y-5">
+			{/* Scan OCR */}
+			<div>
+				<div className="flex items-center gap-2 mb-1">
+					<ScanText size={13} className="text-[var(--color-fg-3)]" />
+					<span className={`${labelCls} flex-1`}>{t("ocrSection", lang)}</span>
+				</div>
+				<div className="text-[11px] text-[var(--color-fg-4)] mb-2">
+					{t("ocrDesc", lang)}
+				</div>
+				<div className="space-y-1.5">
+					{(
+						[
+							["off", "ocrOff", null],
+							["local", "ocrLocal", "ocrLocalDesc"],
+							["vision", "ocrVision", "ocrVisionDesc"],
+						] as const
+					).map(([m, titleKey, descKey]) => (
+						<button
+							key={m}
+							type="button"
+							onClick={() => setOcrMode(m)}
+							className={`w-full text-left flex items-start gap-2.5 px-3 py-2 rounded-lg border transition-colors ${ocrMode === m ? "border-[var(--color-accent)] bg-[var(--color-accent-soft)]/40" : "border-[var(--color-line)] hover:bg-[var(--color-surface-2)]"}`}
+						>
+							<span
+								className={`mt-0.5 w-4 h-4 rounded-full border-2 grid place-items-center flex-shrink-0 ${ocrMode === m ? "border-[var(--color-accent)]" : "border-[var(--color-line-strong)]"}`}
+							>
+								{ocrMode === m && (
+									<span className="w-2 h-2 rounded-full bg-[var(--color-accent)]" />
+								)}
+							</span>
+							<span className="flex-1 min-w-0">
+								<span className="block text-[12.5px] font-medium text-[var(--color-fg)]">
+									{t(titleKey, lang)}
+								</span>
+								{descKey && (
+									<span className="block text-[11px] text-[var(--color-fg-3)] mt-0.5">
+										{t(descKey, lang)}
+									</span>
+								)}
+							</span>
+						</button>
+					))}
+				</div>
+				{ocrMode === "local" && ocrCfg && !ocrCfg.local_available && (
+					<div className="text-[11px] text-[var(--color-amber)] mt-1.5">
+						{t("ocrLocalMissing", lang)}
+					</div>
+				)}
+				{ocrMode === "vision" && visCfg && !visCfg.enabled && (
+					<div className="text-[11px] text-[var(--color-amber)] mt-1.5">
+						{t("ocrVisionNeedsConfig", lang)}
+					</div>
+				)}
+				<div className="flex items-center gap-2 mt-2.5">
+					<button
+						type="button"
+						disabled={busy !== null || ocrMode === "off"}
+						onClick={() => void onOcrTest()}
+						className={btnCls}
+					>
+						{busy === "ocr-test" && (
+							<Loader2 size={12} className="animate-spin" />
+						)}
+						{busy === "ocr-test"
+							? t("testingConnection", lang)
+							: t("testConnection", lang)}
+					</button>
+					<button
+						type="button"
+						disabled={busy !== null}
+						onClick={() => void onOcrSave()}
+						className={saveCls}
+					>
+						{busy === "ocr-save" && (
+							<Loader2 size={12} className="animate-spin" />
+						)}
+						{t("save", lang)}
+					</button>
+				</div>
+			</div>
+
+			{/* Vision model for figure captions */}
+			<div className="pt-4 border-t border-[var(--color-line)]">
+				<div className="flex items-center gap-2 mb-1">
+					<Eye size={13} className="text-[var(--color-fg-3)]" />
+					<span className={`${labelCls} flex-1`}>
+						{t("visionSection", lang)}
+					</span>
+					<span
+						className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${visCfg?.enabled ? "bg-[var(--color-green-soft)] text-[var(--color-green)]" : "bg-[var(--color-surface-3)] text-[var(--color-fg-4)]"}`}
+					>
+						{visCfg?.enabled ? t("visionEnabled", lang) : t("visionDisabled", lang)}
+					</span>
+				</div>
+				<div className="text-[11px] text-[var(--color-fg-4)] mb-1.5">
+					{t("visionDesc", lang)}
+				</div>
+				<div className="text-[10.5px] text-[var(--color-fg-4)] mb-2 italic">
+					{t("visionReuseHint", lang)}
+				</div>
+				<div className="space-y-2">
+					<div>
+						<div className={`${labelCls} mb-1`}>{t("embedBaseUrl", lang)}</div>
+						<input
+							value={visBaseUrl}
+							onChange={(e) => setVisBaseUrl(e.target.value)}
+							placeholder="https://api.openai.com/v1"
+							className={inputCls}
+						/>
+					</div>
+					<div>
+						<div className={`${labelCls} mb-1`}>{t("embedModel", lang)}</div>
+						<input
+							value={visModel}
+							onChange={(e) => setVisModel(e.target.value)}
+							placeholder="gpt-4o-mini"
+							className={inputCls}
+						/>
+					</div>
+					<div>
+						<div className={`${labelCls} mb-1`}>{t("embedApiKey", lang)}</div>
+						<input
+							type="password"
+							value={visKey}
+							onChange={(e) => setVisKey(e.target.value)}
+							placeholder={
+								visCfg?.has_api_key ? t("embedApiKeySaved", lang) : "sk-…"
+							}
+							className={inputCls}
+						/>
+					</div>
+				</div>
+				<div className="flex items-center gap-2 mt-2.5">
+					<button
+						type="button"
+						disabled={busy !== null}
+						onClick={() => void onVisTest()}
+						className={btnCls}
+					>
+						{busy === "vis-test" && (
+							<Loader2 size={12} className="animate-spin" />
+						)}
+						{busy === "vis-test"
+							? t("testingConnection", lang)
+							: t("testConnection", lang)}
+					</button>
+					<button
+						type="button"
+						disabled={busy !== null}
+						onClick={() => void onVisSave()}
+						className={saveCls}
+					>
+						{busy === "vis-save" && (
+							<Loader2 size={12} className="animate-spin" />
+						)}
+						{t("save", lang)}
+					</button>
+				</div>
+			</div>
+
+			{msg && (
+				<div
+					className={`text-[11.5px] break-all ${msg.ok ? "text-[var(--color-green)]" : "text-[var(--color-red)]"}`}
+				>
+					{msg.text}
+				</div>
+			)}
+			<div className="text-[10.5px] text-[var(--color-fg-4)] pt-1">
+				{t("reparseHint", lang)}
 			</div>
 		</div>
 	);

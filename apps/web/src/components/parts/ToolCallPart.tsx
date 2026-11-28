@@ -422,7 +422,9 @@ export function ToolCallPart({ payload }: { payload: ToolCallPayload }) {
 					size={12}
 					className="text-[var(--color-fg-3)] flex-shrink-0"
 				/>
-				<span className="mono font-semibold text-[11.5px]">{displayName}</span>
+				<span className="mono font-semibold text-[11.5px] flex-shrink-0 truncate max-w-[45%]">
+					{displayName}
+				</span>
 				{summary && !(streamingArgs && summary === "生成参数中…") && (
 					<span className="mono text-[11px] text-[var(--color-fg-3)] truncate flex-1">
 						{summary}

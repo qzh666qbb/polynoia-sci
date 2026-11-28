@@ -611,9 +611,12 @@ async def get_conversation_mediation(conv_id: str):
     Q&A + checkpoint capable). It aggregates the session, full checkpoint cards
     (answered ≠ applied made explicit), interventions and gate-released utterances.
 
-    Read-or-create: ``SESSIONS.open`` is idempotent by (principal, lineage). When
-    there is no Run yet, or mediation is disabled, it returns an empty picture —
-    it never fabricates data. Shadow utterances stay audit-only and are excluded.
+    Read-or-create: one session per (principal, lineage). A user-paused or
+    user-closed session is returned as-is (§21.6 user controls) — ensure must
+    never mint a fresh active session over it; a new session opens only when the
+    lineage has none (a new user turn starts a new lineage). When there is no Run
+    yet, or mediation is disabled, it returns an empty picture — it never
+    fabricates data. Shadow utterances stay audit-only and are excluded.
     """
     base: dict[str, Any] = {
         "conv_id": conv_id,
@@ -625,15 +628,27 @@ async def get_conversation_mediation(conv_id: str):
         "interventions": [],
         "utterances": [],
     }
+    if not settings.mediator_shadow_enabled:
+        return base
     runs = await COORDINATOR.list_runs(conv_id)
     if not runs:
         return base
     latest = runs[-1]  # list_runs is ordered by created_at ascending
     run_id = latest.id
     lineage = latest.root_run_id or run_id
-    sess = await SESSIONS.open(
-        conv_id=conv_id, root_run_lineage_id=lineage, active_run_id=run_id, mode="assist"
-    )
+    async with db_module.SessionLocal() as s:
+        sess = await s.scalar(
+            select(MediatorSessionRow)
+            .where(
+                MediatorSessionRow.principal_id == DEFAULT_LOCAL_HUMAN_PRINCIPAL_ID,
+                MediatorSessionRow.root_run_lineage_id == lineage,
+            )
+            .order_by(MediatorSessionRow.started_at.desc(), MediatorSessionRow.id.desc())
+        )
+    if sess is None:
+        sess = await SESSIONS.open(
+            conv_id=conv_id, root_run_lineage_id=lineage, active_run_id=run_id, mode="assist"
+        )
     if sess is None:
         return base
     cards = []

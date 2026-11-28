@@ -1634,6 +1634,7 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
         user_message_id: str | None = None,
         retry_of_turn_id: str | None = None,
         parent_turn_id: str | None = None,
+        model_tier: str = "strong",
     ) -> None:
         """Run one turn against one agent, streaming chunks to the send queue.
 
@@ -2063,6 +2064,7 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                         agent_id,
                         conv_id,
                         exclude_message_id=user_message_id,
+                        model_tier=model_tier,
                     )
                     if sess is None:
                         await emit_agent_status(
@@ -3069,7 +3071,7 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                 # spawned for a non-member with no session and silently no-op'd
                 # (orchestrator never actually verified the deliverables).
                 batch_author = agent_id
-                spawn_list: list[tuple[str, str, str, str]] = []
+                spawn_list: list[tuple[str, str, str, str, str]] = []
                 display_tasks: list[dict] = []
                 for raw_t in batch.get("tasks", []):
                     if not isinstance(raw_t, dict):
@@ -3080,21 +3082,35 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                         continue
                     note = str(raw_t.get("note") or "").strip()
                     label = str(raw_t.get("label") or raw_t.get("agent") or "task")[:120]
+                    # Tiered model routing: "cheap" uses the worker's cheap_model
+                    # when configured; otherwise it honestly falls back to the
+                    # default model and the lane says so (never pretend-cheap).
+                    tier = (
+                        "cheap"
+                        if str(raw_t.get("model_tier") or "").strip().lower() == "cheap"
+                        else "strong"
+                    )
+                    _wsetup = _agent_setup_by_id.get(worker_id)
+                    tier_fallback = tier == "cheap" and not (
+                        _wsetup is not None and str(_wsetup.cheap_model or "").strip()
+                    )
                     task_id = f"t-{uuid.uuid4().hex[:8]}"
                     worker_turn_id = f"turn-{uuid.uuid4().hex[:12]}"
-                    spawn_list.append((worker_id, note, task_id, worker_turn_id))
-                    display_tasks.append(
-                        {
-                            "id": task_id,
-                            "state": "run",
-                            "agent": worker_id,
-                            "turn_id": worker_turn_id,
-                            "label": label,
-                            "note": (note[:300] or None),
-                            "context_refs": [],
-                            "retry_count": 0,
-                        }
-                    )
+                    spawn_list.append((worker_id, note, task_id, worker_turn_id, tier))
+                    _display_task = {
+                        "id": task_id,
+                        "state": "run",
+                        "agent": worker_id,
+                        "turn_id": worker_turn_id,
+                        "label": label,
+                        "note": (note[:300] or None),
+                        "context_refs": [],
+                        "retry_count": 0,
+                    }
+                    if tier == "cheap":
+                        _display_task["model_tier"] = tier
+                        _display_task["tier_fallback"] = tier_fallback
+                    display_tasks.append(_display_task)
                 if not display_tasks:
                     continue
                 tp = {
@@ -3172,7 +3188,7 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                 # Fire-and-forget spawn: each worker gets its full `note` as
                 # the prompt (with conv history prepended by the assembler).
                 _dispatch_commit_sha = await _workspace_head_for_conv(conv_id)
-                for worker_id, note, task_id, worker_turn_id in spawn_list:
+                for worker_id, note, task_id, worker_turn_id, worker_tier in spawn_list:
                     await storage_repo.record_conversation_event(
                         conv_id=conv_id,
                         event_type="task/dispatched",
@@ -3193,6 +3209,7 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                             ),
                             "note": note,
                             "contract": contract or None,
+                            "model_tier": worker_tier,
                         },
                     )
                     if depth + 1 >= _MAX_MENTION_CHAIN_DEPTH:
@@ -3267,6 +3284,7 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
                             turn_id_override=worker_turn_id,
                             burst_card_id=tp_id,
                             burst_task_id=task_id,
+                            model_tier=worker_tier,
                         ),
                     )
 
@@ -4090,6 +4108,7 @@ async def ws_conv(websocket: WebSocket, conv_id: str):
             "codex",
             "qwenCode",
             "deepseek",
+            "apiBridge",
         }
         resolver = _build_mention_resolver(all_agents)
         previous_user_texts: list[str] = []

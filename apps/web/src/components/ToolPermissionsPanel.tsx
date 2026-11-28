@@ -1,3 +1,10 @@
+import {
+	Check,
+	ChevronDown,
+	CirclePlay,
+	ShieldCheck,
+	TriangleAlert,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
 	type ApprovalMode,
@@ -18,6 +25,11 @@ const MODE_HINTS = {
 	manual: "toolPermissionsManualHint",
 	auto: "toolPermissionsAutoHint",
 	full_access: "toolPermissionsFullAccessHint",
+} as const;
+const MODE_ICONS = {
+	manual: ShieldCheck,
+	auto: CirclePlay,
+	full_access: TriangleAlert,
 } as const;
 const REASONS: Readonly<Record<string, TKey>> = {
 	read_only: "toolReasonReadOnly",
@@ -168,9 +180,10 @@ export function createToolPermissionsSession(
 	};
 }
 
-export function ToolPermissionsPanel({ convId }: { convId: string }) {
+/** Session owner for one mounted conversation. The mode menu (composer bar)
+ * and the alerts surface (above the composer) share this single state. */
+export function useToolPermissions(convId: string) {
 	const lang = useStore((s) => s.lang);
-	const agents = useStore((s) => s.agents);
 	const [current, setCurrent] = useState({ convId, state: INITIAL_STATE });
 	const session = useRef<ReturnType<
 		typeof createToolPermissionsSession
@@ -188,106 +201,214 @@ export function ToolPermissionsPanel({ convId }: { convId: string }) {
 		};
 	}, [convId]);
 
+	return {
+		state: current.convId === convId ? current.state : INITIAL_STATE,
+		changeMode: (mode: ApprovalMode) =>
+			void session.current?.changeMode(mode, lang),
+		decide: (id: string, decision: ToolApprovalDecision) =>
+			void session.current?.decide(id, decision),
+	};
+}
+
+/** Pure popover content: the three modes with icon + description + check,
+ * scope note on top and the safety warning at the bottom. */
+export function ToolPermissionsModeList({
+	mode,
+	lang,
+	busy,
+	onPick,
+}: {
+	mode: ApprovalMode | null;
+	lang: Lang;
+	busy: boolean;
+	onPick: (mode: ApprovalMode) => void;
+}) {
 	return (
-		<ToolPermissionsView
-			convId={convId}
-			state={current.convId === convId ? current.state : INITIAL_STATE}
-			lang={lang}
-			agents={agents}
-			onModeChange={(mode) => void session.current?.changeMode(mode, lang)}
-			onDecision={(id, decision) => void session.current?.decide(id, decision)}
-		/>
+		<div role="menu" aria-label={t("toolPermissions", lang)}>
+			<p className="px-2.5 pt-1 pb-1.5 text-[10px] leading-relaxed text-[var(--color-fg-3)]">
+				{t("toolPermissionsScope", lang)}
+			</p>
+			{MODES.map((m) => {
+				const Icon = MODE_ICONS[m];
+				const danger = m === "full_access";
+				const active = mode === m;
+				return (
+					<button
+						key={m}
+						type="button"
+						role="menuitemradio"
+						aria-checked={active}
+						disabled={busy}
+						onClick={() => onPick(m)}
+						className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors disabled:opacity-60 ${
+							active
+								? "bg-[var(--color-surface-2)]"
+								: "hover:bg-[var(--color-surface-2)]/60"
+						}`}
+					>
+						<Icon
+							size={15}
+							className={`mt-0.5 flex-shrink-0 ${
+								danger ? "text-[var(--color-red)]" : "text-[var(--color-fg-2)]"
+							}`}
+						/>
+						<span className="min-w-0 flex-1">
+							<span
+								className={`block text-[12px] font-medium ${
+									danger ? "text-[var(--color-red)]" : "text-[var(--color-fg)]"
+								}`}
+							>
+								{t(MODE_LABELS[m], lang)}
+							</span>
+							<span className="mt-0.5 block text-[10.5px] leading-relaxed text-[var(--color-fg-3)]">
+								{t(MODE_HINTS[m], lang)}
+							</span>
+						</span>
+						{active && (
+							<Check
+								size={14}
+								className={`mt-0.5 flex-shrink-0 ${
+									danger
+										? "text-[var(--color-red)]"
+										: "text-[var(--color-accent)]"
+								}`}
+							/>
+						)}
+					</button>
+				);
+			})}
+			<p className="mt-1 border-t border-[var(--color-line)] px-2.5 pt-1.5 pb-1 text-[10px] leading-relaxed text-[var(--color-accent)]">
+				{t("toolPermissionsWarning", lang)}
+			</p>
+		</div>
 	);
 }
 
-/** Pure rendering surface; the session above is the only owner of server state. */
-export function ToolPermissionsView({
+/** Qoder-style compact dropdown docked in the composer bar next to the
+ * paperclip: current mode icon + label + chevron; opens upward. */
+export function ToolPermissionsMenu({
+	state,
+	lang,
+	onModeChange,
+	mobile = false,
+}: {
+	state: ToolPermissionsState;
+	lang: Lang;
+	onModeChange: (mode: ApprovalMode) => void;
+	mobile?: boolean;
+}) {
+	const [open, setOpen] = useState(false);
+	const rootRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (!open) return;
+		const onDown = (ev: MouseEvent) => {
+			if (!rootRef.current?.contains(ev.target as Node)) setOpen(false);
+		};
+		const onKey = (ev: KeyboardEvent) => {
+			if (ev.key === "Escape") setOpen(false);
+		};
+		document.addEventListener("mousedown", onDown);
+		document.addEventListener("keydown", onKey);
+		return () => {
+			document.removeEventListener("mousedown", onDown);
+			document.removeEventListener("keydown", onKey);
+		};
+	}, [open]);
+
+	const mode = state.snapshot?.mode ?? null;
+	const disabled = !state.snapshot || state.busy;
+	const danger = mode === "full_access";
+	const Icon = mode ? MODE_ICONS[mode] : ShieldCheck;
+	const label = mode
+		? t(MODE_LABELS[mode], lang)
+		: t(state.loading ? "loading" : "toolPermissionsWaiting", lang);
+
+	return (
+		<div ref={rootRef} className="relative min-w-0">
+			<button
+				type="button"
+				disabled={disabled}
+				onClick={() => setOpen((o) => !o)}
+				aria-haspopup="menu"
+				aria-expanded={open}
+				aria-label={t("toolPermissions", lang)}
+				title={t("toolPermissions", lang)}
+				className={`flex min-w-0 items-center gap-1 rounded-full px-2 transition-colors disabled:opacity-60 ${
+					mobile ? "h-7 text-[11px]" : "h-8 text-[11.5px]"
+				} ${
+					danger
+						? "text-[var(--color-red)] hover:bg-[var(--color-red-soft)]"
+						: "text-[var(--color-fg-3)] hover:text-[var(--color-fg)] hover:bg-[var(--color-surface-2)]"
+				}`}
+			>
+				<Icon size={14} className="flex-shrink-0" />
+				<span className="truncate">{label}</span>
+				<ChevronDown size={12} className="flex-shrink-0 opacity-70" />
+			</button>
+			{open && (
+				<div className="absolute bottom-full left-0 z-30 mb-2 w-[300px] max-w-[82vw] rounded-xl border border-[var(--color-line-strong)] bg-[var(--color-surface)] p-1.5 shadow-[var(--shadow-card)]">
+					<ToolPermissionsModeList
+						mode={mode}
+						lang={lang}
+						busy={state.busy}
+						onPick={(m) => {
+							setOpen(false);
+							onModeChange(m);
+						}}
+					/>
+				</div>
+			)}
+		</div>
+	);
+}
+
+/** Above-composer surface, rendered ONLY when there is something to act on:
+ * sync/write errors and pending tool-approval cards. The mode selector itself
+ * lives in the composer bar (ToolPermissionsMenu). */
+export function ToolPermissionsAlerts({
 	convId,
 	state,
 	lang,
 	agents,
-	onModeChange,
 	onDecision,
 }: {
 	convId: string;
 	state: ToolPermissionsState;
 	lang: Lang;
 	agents: readonly { id: string; name: string }[];
-	onModeChange: (mode: ApprovalMode) => void;
 	onDecision: (id: string, decision: ToolApprovalDecision) => void;
 }) {
 	const pending =
 		state.snapshot?.pending.filter(
 			(row) => row.conv_id === convId && row.status === "pending",
 		) ?? [];
+	const errors = (["loadError", "actionError"] as const).filter(
+		(key) => state[key] !== null,
+	);
+	if (pending.length === 0 && errors.length === 0) return null;
 	return (
 		<section
 			aria-label={t("toolPermissions", lang)}
 			className="min-w-0 max-h-[40vh] overflow-y-auto overscroll-contain border-t border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 sm:px-6 text-[11px] text-[var(--color-fg-2)]"
 		>
-			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-				<label className="flex min-w-0 items-center gap-2 font-medium">
-					{t("toolPermissions", lang)}
-					<select
-						aria-label={t("toolPermissions", lang)}
-						value={state.snapshot?.mode ?? ""}
-						disabled={!state.snapshot || state.busy}
-						onChange={(event) =>
-							onModeChange(event.target.value as ApprovalMode)
-						}
-						className="min-w-0 max-w-full min-h-11 sm:min-h-8 rounded border border-[var(--color-line)] bg-[var(--color-surface)] px-2 text-[var(--color-fg)] disabled:opacity-60"
-					>
-						{!state.snapshot && (
-							<option value="">
-								{t(state.loading ? "loading" : "toolPermissionsWaiting", lang)}
-							</option>
-						)}
-						{MODES.map((mode) => (
-							<option key={mode} value={mode}>
-								{t(MODE_LABELS[mode], lang)}
-							</option>
-						))}
-					</select>
-				</label>
-				{state.busy && <output>{t("saving", lang)}</output>}
-				<details className="min-w-0 basis-full">
-					<summary className="cursor-pointer py-1">
-						{t("toolPermissionsDetails", lang)}
-					</summary>
-					<p className="mb-1">{t("toolPermissionsScope", lang)}</p>
-					<ul className="space-y-1">
-						{MODES.map((mode) => (
-							<li key={mode}>
-								<strong>{t(MODE_LABELS[mode], lang)}</strong> —{" "}
-								{t(MODE_HINTS[mode], lang)}
-							</li>
-						))}
-					</ul>
-				</details>
-			</div>
-			<p className="mt-1 text-[var(--color-accent)]">
-				{t("toolPermissionsWarning", lang)}
-			</p>
-			{(["loadError", "actionError"] as const).map(
-				(key) =>
-					state[key] !== null && (
-						<p
-							key={key}
-							role="alert"
-							className="mt-1 break-words text-red-600 dark:text-red-400"
-						>
-							{t(
-								key === "loadError"
-									? "toolPermissionsLoadError"
-									: "toolPermissionsActionError",
-								lang,
-							).replace(
-								"{error}",
-								state[key] || t("toolPermissionsUnknownError", lang),
-							)}
-						</p>
-					),
-			)}
+			{errors.map((key) => (
+				<p
+					key={key}
+					role="alert"
+					className="mt-1 break-words text-red-600 dark:text-red-400"
+				>
+					{t(
+						key === "loadError"
+							? "toolPermissionsLoadError"
+							: "toolPermissionsActionError",
+						lang,
+					).replace(
+						"{error}",
+						state[key] || t("toolPermissionsUnknownError", lang),
+					)}
+				</p>
+			))}
 			{pending.length > 0 && (
 				<details open className="mt-2 min-w-0">
 					<summary className="cursor-pointer py-1 font-medium text-[var(--color-accent)]">

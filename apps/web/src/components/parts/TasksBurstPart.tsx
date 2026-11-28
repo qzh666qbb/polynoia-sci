@@ -359,6 +359,30 @@ function TasksBurstPartInner({
 									</div>
 									<div className="text-[10.5px] text-[var(--color-fg-3)] truncate font-mono">
 										{t.label}
+										{t.model_tier === "cheap" && (
+											<span
+												className="ml-1 px-1 rounded text-[9.5px] align-middle"
+												style={{
+													background: t.tier_fallback
+														? "var(--color-surface-2)"
+														: "color-mix(in srgb, var(--color-green) 15%, transparent)",
+													color: t.tier_fallback
+														? "var(--color-fg-3)"
+														: "var(--color-green)",
+												}}
+												title={tr(
+													t.tier_fallback
+														? "cheapTierFallbackTitle"
+														: "cheapTierTitle",
+													lang,
+												)}
+											>
+												{tr(
+													t.tier_fallback ? "cheapTierFallback" : "cheapTier",
+													lang,
+												)}
+											</span>
+										)}
 									</div>
 									{/* Always render this row (even with no diffs) so every lane
 									    header is the SAME height — a lane with file changes and one

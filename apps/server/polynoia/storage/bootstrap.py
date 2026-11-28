@@ -152,6 +152,26 @@ _SCHEMA_PATCHES: list[tuple[str, str, str]] = [
         "resume_requested_at",
         "ALTER TABLE runtime_runs ADD COLUMN resume_requested_at DATETIME",
     ),
+    (
+        "mediator_sessions",
+        "muted",
+        "ALTER TABLE mediator_sessions ADD COLUMN muted BOOLEAN NOT NULL DEFAULT 0",
+    ),
+    (
+        "literature_chunks",
+        "kind",
+        "ALTER TABLE literature_chunks ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT 'text'",
+    ),
+    (
+        "literature_chunks",
+        "asset_path",
+        "ALTER TABLE literature_chunks ADD COLUMN asset_path VARCHAR(1024)",
+    ),
+    (
+        "literature",
+        "parse_stats",
+        "ALTER TABLE literature ADD COLUMN parse_stats JSON",
+    ),
 ]
 
 

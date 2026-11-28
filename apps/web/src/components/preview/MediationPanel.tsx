@@ -14,10 +14,13 @@ import {
 	CircleDot,
 	FlaskConical,
 	Loader2,
+	Pause,
+	Play,
 	RefreshCw,
 	Send,
 	ShieldAlert,
 	X,
+	XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
@@ -33,6 +36,7 @@ import type {
 	RunWarningsReport,
 } from "../../lib/types";
 import { useStore } from "../../store";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { ConfidenceBadge } from "../trace/ConfidenceBadge";
 
 function relTime(iso: string | null | undefined, lang: Lang) {
@@ -623,6 +627,7 @@ export function MediationPanel({ convId }: { convId: string }) {
 	const [asking, setAsking] = useState(false);
 	const [askNotice, setAskNotice] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [confirmClose, setConfirmClose] = useState(false);
 
 	const load = useCallback(async () => {
 		setLoading(true);
@@ -704,6 +709,23 @@ export function MediationPanel({ convId }: { convId: string }) {
 		if (!session) return;
 		void act(() => api.setSessionMuted(session.id, !session.muted, session.version));
 	};
+	const pauseSession = () => {
+		if (!session) return;
+		void act(() => api.pauseMediatorSession(session.id));
+	};
+	const resumeSession = () => {
+		if (!session) return;
+		void act(() => api.resumeMediatorSession(session.id));
+	};
+	const closeSession = () => {
+		if (!session) return;
+		setConfirmClose(true);
+	};
+	const doCloseSession = () => {
+		setConfirmClose(false);
+		if (!session) return;
+		void act(() => api.closeMediatorSession(session.id));
+	};
 
 	return (
 		<div data-testid="mediation-panel" className="h-full overflow-y-auto px-1 py-2">
@@ -717,17 +739,82 @@ export function MediationPanel({ convId }: { convId: string }) {
 							{modeLabel(session.mode, lang)}
 							{session.muted ? ` · ${t("sessionMuted", lang)}` : ""}
 						</span>
+						<span
+							data-testid="mediation-session-status"
+							className="rounded px-1.5 py-0.5 text-[9.5px] font-medium"
+							style={{
+								color:
+									session.status === "active"
+										? "var(--color-green)"
+										: session.status === "paused"
+											? "var(--color-amber)"
+											: "var(--color-fg-3)",
+								background:
+									session.status === "active"
+										? "var(--color-green-soft)"
+										: session.status === "paused"
+											? "color-mix(in oklab, var(--color-amber) 12%, transparent)"
+											: "var(--color-surface-2)",
+							}}
+						>
+							{session.status === "active"
+								? t("sessionStatusActive", lang)
+								: session.status === "paused"
+									? t("sessionStatusPaused", lang)
+									: session.status === "closed"
+										? t("sessionStatusClosed", lang)
+										: t("sessionStatusDegraded", lang)}
+						</span>
 						<button
 							type="button"
 							data-testid="mediation-mute"
 							onClick={toggleMute}
-							disabled={busy}
+							disabled={busy || session.status === "closed"}
 							className="rounded p-0.5 text-[var(--color-fg-3)] hover:bg-[var(--color-line)] hover:text-[var(--color-fg)] disabled:opacity-40"
 							title={session.muted ? t("unmute", lang) : t("mute", lang)}
 							aria-label={session.muted ? t("unmute", lang) : t("mute", lang)}
 						>
 							<BellOff size={11} />
 						</button>
+						{session.status === "active" && (
+							<button
+								type="button"
+								data-testid="mediation-pause"
+								onClick={pauseSession}
+								disabled={busy}
+								className="rounded p-0.5 text-[var(--color-fg-3)] hover:bg-[var(--color-line)] hover:text-[var(--color-fg)] disabled:opacity-40"
+								title={t("sessionPause", lang)}
+								aria-label={t("sessionPause", lang)}
+							>
+								<Pause size={11} />
+							</button>
+						)}
+						{session.status === "paused" && (
+							<button
+								type="button"
+								data-testid="mediation-resume"
+								onClick={resumeSession}
+								disabled={busy}
+								className="rounded p-0.5 text-[var(--color-green)] hover:bg-[var(--color-line)] disabled:opacity-40"
+								title={t("sessionResume", lang)}
+								aria-label={t("sessionResume", lang)}
+							>
+								<Play size={11} />
+							</button>
+						)}
+						{session.status !== "closed" && (
+							<button
+								type="button"
+								data-testid="mediation-close"
+								onClick={closeSession}
+								disabled={busy}
+								className="rounded p-0.5 text-[var(--color-fg-3)] hover:bg-[var(--color-red-soft)] hover:text-[var(--color-red)] disabled:opacity-40"
+								title={t("sessionClose", lang)}
+								aria-label={t("sessionClose", lang)}
+							>
+								<XCircle size={11} />
+							</button>
+						)}
 					</>
 				)}
 				<button
@@ -768,6 +855,15 @@ export function MediationPanel({ convId }: { convId: string }) {
 				</div>
 			)}
 
+			{session?.status === "closed" && (
+				<div
+					data-testid="mediation-closed-notice"
+					className="mx-2 my-1.5 rounded border border-[var(--color-line)] bg-[var(--color-surface-2)] px-2 py-1.5 text-[10.5px] text-[var(--color-fg-3)]"
+				>
+					{t("sessionClosedNotice", lang)}
+				</div>
+			)}
+
 			{costSignal && <CostSignalChip signal={costSignal} lang={lang} />}
 
 			{runWarnings && <RunWarningsSection report={runWarnings} lang={lang} />}
@@ -803,14 +899,15 @@ export function MediationPanel({ convId }: { convId: string }) {
 								onKeyDown={(e) => {
 									if (e.key === "Enter") void ask();
 								}}
+								disabled={session.status === "closed"}
 								placeholder={t("askMediatorPlaceholder", lang)}
-								className="min-w-0 flex-1 rounded-md border border-[var(--color-line)] bg-[var(--color-surface-2)] px-2 py-1.5 text-[12px] outline-none focus:border-[var(--color-accent)]"
+								className="min-w-0 flex-1 rounded-md border border-[var(--color-line)] bg-[var(--color-surface-2)] px-2 py-1.5 text-[12px] outline-none focus:border-[var(--color-accent)] disabled:opacity-50"
 							/>
 							<button
 								type="button"
 								data-testid="mediation-ask-submit"
 								onClick={() => void ask()}
-								disabled={asking || !question.trim()}
+								disabled={asking || !question.trim() || session.status === "closed"}
 								className="flex-shrink-0 rounded-md bg-[var(--color-accent)] p-1.5 text-white disabled:opacity-40"
 								title={asking ? t("askingMediator", lang) : t("askMediator", lang)}
 								aria-label={t("askMediator", lang)}
@@ -865,6 +962,17 @@ export function MediationPanel({ convId }: { convId: string }) {
 						</div>
 					</section>
 				</div>
+			)}
+			{confirmClose && (
+				<ConfirmDialog
+					title={t("sessionClose", lang)}
+					body={t("sessionCloseConfirm", lang)}
+					confirmLabel={t("sessionClose", lang)}
+					cancelLabel={t("cancel", lang)}
+					danger
+					onConfirm={doCloseSession}
+					onCancel={() => setConfirmClose(false)}
+				/>
 			)}
 		</div>
 	);

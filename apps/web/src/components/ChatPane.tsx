@@ -37,7 +37,11 @@ import { FloatingProjectAccessBar } from "./FloatingProjectAccessBar";
 import { HarnessPermissionBar } from "./HarnessPermissionBar";
 import { MessageView, isRenderableMessagePayload } from "./MessageView";
 import { ChatMessagesSkeleton } from "./Skeleton";
-import { ToolPermissionsPanel } from "./ToolPermissionsPanel";
+import {
+	ToolPermissionsAlerts,
+	ToolPermissionsMenu,
+	useToolPermissions,
+} from "./ToolPermissionsPanel";
 import { sendOptimisticUserMessage } from "./optimisticMessageDelivery";
 import { DiscussionPart } from "./parts/DiscussionPart";
 import { MergedReasoning } from "./parts/MergedReasoning";
@@ -450,6 +454,7 @@ export function ChatPane({ convId, members, title }: Props) {
 	const setLoadingOlder = useStore((s) => s.setLoadingOlder);
 	const agents = useStore((s) => s.agents);
 	const lang = useStore((s) => s.lang);
+	const toolPerms = useToolPermissions(convId);
 	const previewOpen = useStore((s) => s.preview.open);
 	const openPreview = useStore((s) => s.openPreview);
 	const closePreview = useStore((s) => s.closePreview);
@@ -2131,7 +2136,14 @@ export function ChatPane({ convId, members, title }: Props) {
 				    below) so it never floats over / hides message content. */}
 				{/* Agent-initiated questions — floating panel above Composer */}
 				<div className="mx-auto w-full max-w-[var(--composer-measure)]">
-					<ToolPermissionsPanel key={convId} convId={convId} />
+					<ToolPermissionsAlerts
+						key={convId}
+						convId={convId}
+						state={toolPerms.state}
+						lang={lang}
+						agents={agents}
+						onDecision={toolPerms.decide}
+					/>
 					<AskFormsPanel
 						convId={convId}
 						members={members}
@@ -2142,6 +2154,14 @@ export function ChatPane({ convId, members, title }: Props) {
 					<Composer
 						convId={convId}
 						members={members}
+						toolbarSlot={
+							<ToolPermissionsMenu
+								state={toolPerms.state}
+								lang={lang}
+								mobile={mobile}
+								onModeChange={toolPerms.changeMode}
+							/>
+						}
 						// Drafts are independent from message history.  The backend clears
 						// them on successful send, while Composer claims each fetched value
 						// once per conv, so a reload of an established conversation must be

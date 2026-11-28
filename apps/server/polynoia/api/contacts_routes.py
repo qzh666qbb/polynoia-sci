@@ -577,6 +577,7 @@ async def create_contact(body: dict):
     credentials = credential_state(adapter_id)
     contact_api_key = _optional_api_key(body.get("api_key"))
     contact_base_url = _optional_api_base_url(body.get("api_base_url"))
+    contact_cheap_model = str(body.get("cheap_model") or "").strip() or None
     try_unverified_host_login = False
     if not credentials["credential_ready"]:
         has_contact_endpoint = bool(contact_api_key and contact_base_url)
@@ -655,6 +656,7 @@ async def create_contact(body: dict):
             docs=tmpl.setup.docs if tmpl.setup else None,
             adapter_id=adapter_id,
             model=model,
+            cheap_model=contact_cheap_model,
             api_key=contact_api_key,
             has_api_key=bool(contact_api_key),
             use_host_credentials_unverified=bool(try_unverified_host_login),
@@ -714,6 +716,12 @@ async def update_contact(contact_id: str, body: dict):
                 existing.setup = AgentSetup(model=model)
             else:
                 existing.setup.model = model
+        if "cheap_model" in body:
+            if existing.setup is None:
+                from polynoia.domain.entities import AgentSetup
+
+                existing.setup = AgentSetup()
+            existing.setup.cheap_model = str(body["cheap_model"] or "").strip() or None
         if "api_key" in body:
             if existing.setup is None:
                 from polynoia.domain.entities import AgentSetup

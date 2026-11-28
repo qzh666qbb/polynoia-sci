@@ -8,9 +8,10 @@ import {
 } from "../lib/api";
 import { type Lang, t } from "../lib/i18n";
 import {
-	ToolPermissionsPanel,
+	ToolPermissionsAlerts,
+	ToolPermissionsMenu,
+	ToolPermissionsModeList,
 	type ToolPermissionsState,
-	ToolPermissionsView,
 	createToolPermissionsSession,
 } from "./ToolPermissionsPanel";
 
@@ -89,13 +90,31 @@ function mount(convId = "conv-1") {
 const flush = () => vi.advanceTimersByTimeAsync(0);
 function render(state: ToolPermissionsState, lang: Lang = "zh") {
 	return renderToStaticMarkup(
-		<ToolPermissionsView
+		<ToolPermissionsAlerts
 			convId="conv-1"
 			state={state}
 			lang={lang}
 			agents={[{ id: "agent-1", name: "Alice" }]}
-			onModeChange={() => undefined}
 			onDecision={() => undefined}
+		/>,
+	);
+}
+function menu(state: ToolPermissionsState, lang: Lang = "zh") {
+	return renderToStaticMarkup(
+		<ToolPermissionsMenu
+			state={state}
+			lang={lang}
+			onModeChange={() => undefined}
+		/>,
+	);
+}
+function modeList(mode: ApprovalMode | null, lang: Lang = "zh") {
+	return renderToStaticMarkup(
+		<ToolPermissionsModeList
+			mode={mode}
+			lang={lang}
+			busy={false}
+			onPick={() => undefined}
 		/>,
 	);
 }
@@ -121,20 +140,14 @@ afterEach(() => {
 
 describe("tool permissions rendering (ReactDOM, no testing-library)", () => {
 	it.each([
-		["zh", "工具权限", "每次询问", "自动审批", "完全访问"],
-		["en", "Tool permissions", "Ask each time", "Auto approve", "Full access"],
+		["zh", "每次询问", "自动审批", "完全访问"],
+		["en", "Ask each time", "Auto approve", "Full access"],
 	] as const)(
-		"renders %s labels in the actual panel without assuming an active mode",
-		(lang, title, manual, auto, full) => {
+		"renders %s mode labels, hints and warning in the dropdown list",
+		(lang, manual, auto, full) => {
 			runtime.lang = lang;
-			const html = renderToStaticMarkup(
-				<ToolPermissionsPanel convId="conv-1" />,
-			);
-			for (const text of [title, manual, auto, full])
-				expect(html).toContain(text);
-			expect(html).toContain('value="" selected=""');
-			expect(html).not.toContain('value="auto" selected=""');
-			expect(html).toContain('disabled=""');
+			const html = modeList(null, lang);
+			for (const text of [manual, auto, full]) expect(html).toContain(text);
 			expect(html).toContain(t("toolPermissionsScope", lang));
 			expect(html).toContain(t("toolPermissionsWarning", lang));
 			for (const key of [
@@ -144,11 +157,47 @@ describe("tool permissions rendering (ReactDOM, no testing-library)", () => {
 			] as const) {
 				expect(html).toContain(t(key, lang));
 			}
+			// While no snapshot exists the trigger must not pretend a mode.
+			const trigger = menu({ ...initial(), loading: false }, lang);
+			expect(trigger).toContain(t("toolPermissionsWaiting", lang));
+			expect(trigger).toContain('disabled=""');
+			expect(trigger).not.toContain(auto);
+			expect(menu(initial(), lang)).toContain(t("loading", lang));
 		},
 	);
 
+	it("trigger reflects the active mode and flags full access as danger", () => {
+		const auto = menu(
+			{ ...initial(), loading: false, snapshot: snapshot("auto") },
+			"zh",
+		);
+		expect(auto).toContain(t("toolPermissionsAuto", "zh"));
+		expect(auto).not.toContain("var(--color-red)");
+		const full = menu(
+			{ ...initial(), loading: false, snapshot: snapshot("full_access") },
+			"zh",
+		);
+		expect(full).toContain(t("toolPermissionsFullAccess", "zh"));
+		expect(full).toContain("var(--color-red)");
+		const checked = modeList("full_access", "zh");
+		expect(checked).toContain('aria-checked="true"');
+	});
+
+	it("alerts surface stays hidden until there is an error or a pending approval", () => {
+		expect(
+			render({ ...initial(), loading: false, snapshot: snapshot("auto") }),
+		).toBe("");
+		expect(
+			render({
+				...initial(),
+				loading: false,
+				snapshot: snapshot("auto", [approval]),
+			}),
+		).toContain("run_shell");
+	});
+
 	it.each(["zh", "en"] as const)(
-		"renders warning, agent, localized reason and ALL arguments in %s",
+		"renders agent, localized reason and ALL arguments in %s",
 		(lang) => {
 			const html = render(
 				{
@@ -158,7 +207,6 @@ describe("tool permissions rendering (ReactDOM, no testing-library)", () => {
 				},
 				lang,
 			);
-			expect(html).toContain(t("toolPermissionsWarning", lang));
 			expect(html).toContain("run_shell");
 			expect(html).toContain("Alice");
 			expect(html).toContain(t("toolReasonShellCommand", lang));
@@ -260,7 +308,7 @@ describe("tool permissions session used by the panel", () => {
 			confirm_full_access: true,
 		});
 		expect(panel.state.snapshot?.mode).toBe("auto");
-		expect(render(panel.state)).toContain('value="auto" selected=""');
+		expect(menu(panel.state)).toContain(t("toolPermissionsAuto", "zh"));
 		expect(panel.state.busy).toBe(true);
 		vi.mocked(api.getToolPermissions).mockResolvedValue(
 			snapshot("full_access"),
@@ -372,7 +420,7 @@ describe("tool permissions session used by the panel", () => {
 		expect(panel.state.snapshot).toBeNull();
 		expect(panel.state.loadError).toBeNull();
 		expect(render(panel.state)).not.toContain('role="alert"');
-		expect(render(panel.state)).toContain('value="" selected=""');
+		expect(menu(panel.state)).toContain(t("toolPermissionsWaiting", "zh"));
 		await panel.session.changeMode("manual", "zh");
 		expect(api.updateToolPermissions).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(2000);

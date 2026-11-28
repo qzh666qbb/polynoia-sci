@@ -15,10 +15,16 @@ CHUNK_OVERLAP = 120
 MIN_CHUNK = 80
 
 _PAGE_RE = re.compile(r"<!--\s*page:\s*(\d+)\s*-->")
+_OCR_RE = re.compile(r"<!--\s*ocr:\s*true\s*-->")
 
 
 def chunk_text(text: str) -> list[dict]:
-    """Return [{content, page, chunk_index}] for the given marked-up text."""
+    """Return [{content, page, kind, chunk_index}] for the given marked-up text.
+
+    ``kind`` is "ocr" for pages carrying an ``<!-- ocr: true -->`` marker
+    (scanned pages recovered by OCR), else "text". Figure/table chunks are
+    built separately by research/figures.py and appended by the caller.
+    """
     # Walk the text page by page so every chunk knows its source page.
     segments: list[tuple[int | None, str]] = []
     pos = 0
@@ -35,8 +41,12 @@ def chunk_text(text: str) -> list[dict]:
 
     chunks: list[dict] = []
     for seg_page, seg in segments:
+        kind = "ocr" if _OCR_RE.search(seg) else "text"
+        seg = _OCR_RE.sub("", seg)
         for piece in _split_segment(seg):
-            chunks.append({"content": piece, "page": seg_page, "chunk_index": len(chunks)})
+            chunks.append(
+                {"content": piece, "page": seg_page, "kind": kind, "chunk_index": len(chunks)}
+            )
     return chunks
 
 

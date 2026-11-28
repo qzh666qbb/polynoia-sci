@@ -50,6 +50,9 @@ type Props = {
 	 * input box (inside the composer chrome) so it never floats over / occludes
 	 * message content. Built by ChatPane (it owns the agent-status state). */
 	statusSlot?: React.ReactNode;
+	/** Compact control docked next to the paperclip (tool-permission mode
+	 * dropdown). Built by ChatPane, which owns the permissions session. */
+	toolbarSlot?: React.ReactNode;
 	/** Persisted per-conversation input draft. */
 	draftText?: string;
 	/** Persisted per-conversation uploaded attachment draft. */
@@ -204,6 +207,7 @@ export function Composer({
 	onAttachImage,
 	onAttachFile,
 	statusSlot,
+	toolbarSlot,
 	draftText,
 	draftAttachments,
 }: Props) {
@@ -1020,6 +1024,7 @@ export function Composer({
 						>
 							<Paperclip size={mobile ? 17 : 16} />
 						</button>
+						{toolbarSlot}
 						{/* Recipient is already shown in the chat header — no redundant
                 "{name} · 1v1" chip in the composer bar (kept clean). */}
 						{/* Active when there's text OR at least one drag-dropped file ref —

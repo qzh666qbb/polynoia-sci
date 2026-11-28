@@ -113,6 +113,29 @@ async def test_ensures_assist_session_idempotent(fresh_db, client) -> None:
     assert again.json()["session"]["id"] == body["session"]["id"]  # one session per lineage
 
 
+async def test_pause_and_close_survive_ensure(fresh_db, client) -> None:
+    """§21.6: the panel polls GET after every action — ensure must return the
+    user-paused/closed session as-is, never mint a fresh active one over it."""
+    await _live_run("c1")
+    first = await client.get("/api/conversations/c1/mediation")
+    sid = first.json()["session"]["id"]
+
+    assert (await client.post(f"/api/mediator-sessions/{sid}/pause")).status_code == 200
+    after_pause = await client.get("/api/conversations/c1/mediation")
+    assert after_pause.json()["session"]["id"] == sid
+    assert after_pause.json()["session"]["status"] == "paused"
+
+    assert (await client.post(f"/api/mediator-sessions/{sid}/resume")).status_code == 200
+    after_resume = await client.get("/api/conversations/c1/mediation")
+    assert after_resume.json()["session"]["id"] == sid
+    assert after_resume.json()["session"]["status"] == "active"
+
+    assert (await client.post(f"/api/mediator-sessions/{sid}/close")).status_code == 200
+    after_close = await client.get("/api/conversations/c1/mediation")
+    assert after_close.json()["session"]["id"] == sid
+    assert after_close.json()["session"]["status"] == "closed"
+
+
 async def test_answered_not_applied_until_worker_receives(fresh_db, client) -> None:
     _, _, cid = await _presented()
     before = await client.get("/api/conversations/c1/mediation")

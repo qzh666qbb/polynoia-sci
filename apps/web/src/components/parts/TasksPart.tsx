@@ -1,5 +1,5 @@
 import { Check, Circle, ExternalLink, Loader2, XCircle } from "lucide-react";
-import { t } from "../../lib/i18n";
+import { t as tr } from "../../lib/i18n";
 import type { TasksPayload } from "../../lib/types";
 import { useStore } from "../../store";
 
@@ -30,7 +30,7 @@ export function TasksPart({ payload }: { payload: TasksPayload }) {
 			<div className="flex items-center gap-2 px-3 py-2 border-b border-[var(--color-line)] bg-[var(--color-surface-2)]">
 				<span className="text-xs font-semibold">{payload.title}</span>
 				<span className="text-[10px] uppercase tracking-wide text-[var(--color-fg-3)]">
-					{t("orchestrationTaskCount", lang).replace(
+					{tr("orchestrationTaskCount", lang).replace(
 						"{count}",
 						String(payload.tasks.length),
 					)}
@@ -40,7 +40,7 @@ export function TasksPart({ payload }: { payload: TasksPayload }) {
 					onClick={() => openPreview("tasks", { tasks: payload })}
 					className="ml-auto text-[10.5px] text-[var(--color-fg-3)] hover:text-[var(--color-accent)] inline-flex items-center gap-0.5"
 				>
-					{t("viewInPreview", lang)} <ExternalLink size={10} />
+					{tr("viewInPreview", lang)} <ExternalLink size={10} />
 				</button>
 			</div>
 			<div className="divide-y divide-[var(--color-line)]">
@@ -54,7 +54,33 @@ export function TasksPart({ payload }: { payload: TasksPayload }) {
 							<span className="w-4 h-4 grid place-items-center">
 								{stateIcon(t.state)}
 							</span>
-							<span className="flex-1 truncate">{t.label}</span>
+							<span className="flex-1 truncate">
+								{t.label}
+								{t.model_tier === "cheap" && (
+									<span
+										className="ml-1 px-1 rounded text-[9.5px] align-middle"
+										style={{
+											background: t.tier_fallback
+												? "var(--color-surface-2)"
+												: "color-mix(in srgb, var(--color-green) 15%, transparent)",
+											color: t.tier_fallback
+												? "var(--color-fg-3)"
+												: "var(--color-green)",
+										}}
+										title={tr(
+											t.tier_fallback
+												? "cheapTierFallbackTitle"
+												: "cheapTierTitle",
+											lang,
+										)}
+									>
+										{tr(
+											t.tier_fallback ? "cheapTierFallback" : "cheapTier",
+											lang,
+										)}
+									</span>
+								)}
+							</span>
 							{t.note && (
 								<span className="text-[10.5px] text-[var(--color-fg-3)] mono">
 									{t.note}

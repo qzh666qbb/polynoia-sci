@@ -3,10 +3,17 @@ import { getServerHttpBase } from "./runtime-config";
 import type {
 	Agent,
 	AskMediatorResult,
+	BenchmarkSuiteInfo,
+	BenchmarkSuiteReport,
 	CheckpointCard,
+	CitationConfigView,
 	ConflictFile,
 	CostSignal,
+	DeletionCreateResult,
+	DeletionRequest,
 	EmbeddingConfigView,
+	EvidenceConfigView,
+	ExternalSearchConfigView,
 	IndexStatus,
 	InterventionSummary,
 	LineageGraph,
@@ -16,6 +23,7 @@ import type {
 	LiteratureSearchHit,
 	MediationPicture,
 	MediationSession,
+	OcrConfigView,
 	Provider,
 	ProxyKind,
 	ReproDriftReport,
@@ -23,13 +31,27 @@ import type {
 	ReproReproduceReport,
 	ResolveCheckpointResult,
 	RespondCheckpointResult,
+	RuntimeCheckpoint,
+	RuntimeEffect,
+	RuntimeEvent,
+	RuntimeLease,
+	RuntimeRunDetail,
+	RuntimeRunSummary,
+	RuntimeWait,
 	RunWarningsReport,
 	ScienceOutput,
 	Server,
 	SkillPackage,
+	TemplateMatch,
 	TraceProjectionLevel,
 	TraceViewData,
+	VenueTemplate,
+	VenueTemplateDetail,
+	VenueTemplateType,
+	VisionConfigView,
 	Workspace,
+	WritingEvalRunResult,
+	WritingEvalSetSummary,
 } from "./types";
 
 export type AdapterProbe = {
@@ -806,6 +828,7 @@ export const api = {
 		adapter_id: string;
 		name: string;
 		model: string;
+		cheap_model?: string;
 		system_prompt?: string;
 		color?: string;
 		initials?: string;
@@ -861,6 +884,7 @@ export const api = {
 		body: Partial<{
 			name: string;
 			model: string;
+			cheap_model: string | null;
 			system_prompt: string;
 			color: string;
 			initials: string;
@@ -1390,6 +1414,11 @@ export const api = {
 		deleteJSON<{ ok: boolean }>(`/api/literature/${id}`),
 	literaturePdfUrl: (id: string) => apiUrl(`/api/literature/${id}/pdf`),
 	literatureTextUrl: (id: string) => apiUrl(`/api/literature/${id}/text`),
+	/** Extracted figure/table asset (spec 09 §9.5). `name` is the basename, e.g. fig-1.png. */
+	literatureAssetUrl: (id: string, name: string) =>
+		apiUrl(`/api/literature/${id}/assets/${encodeURIComponent(name)}`),
+	reparseLiterature: (id: string) =>
+		postJSON<{ ok: boolean; job: string }>(`/api/literature/${id}/reparse`, {}),
 	exportBibtex: (workspaceId?: string | null) => {
 		const qs = workspaceId
 			? `?workspace_id=${encodeURIComponent(workspaceId)}`
@@ -1431,6 +1460,34 @@ export const api = {
 			workspace_id: workspaceId ?? null,
 			top_k: topK,
 		}),
+
+	// ── Multimodal parse: scan OCR + figure vision (spec 09 §9.5) ──
+	getOcrConfig: () => getJSON<OcrConfigView>("/api/research/ocr-config"),
+	updateOcrConfig: (body: { mode: "off" | "local" | "vision" }) =>
+		putJSON<OcrConfigView>("/api/research/ocr-config", body),
+	testOcrConfig: () =>
+		postJSON<{ ok: boolean; sample?: string; mode?: string }>(
+			"/api/research/ocr-config/test",
+			{},
+			180000,
+		),
+	getVisionConfig: () =>
+		getJSON<VisionConfigView>("/api/research/vision-config"),
+	updateVisionConfig: (body: {
+		api_base_url?: string;
+		api_model?: string;
+		api_key?: string;
+	}) => putJSON<VisionConfigView>("/api/research/vision-config", body),
+	testVisionConfig: (body?: {
+		api_base_url?: string;
+		api_model?: string;
+		api_key?: string;
+	}) =>
+		postJSON<{ ok: boolean; model: string }>(
+			"/api/research/vision-config/test",
+			body ?? {},
+			180000,
+		),
 
 	// ── Scientific-data lineage (ErgalicsStudio P0-1) ──
 	// Read-only ledger surface. Workspace-scoped like literature; a workspace-less
@@ -1695,7 +1752,8 @@ export const api = {
 			{ target_branch_id: targetBranchId },
 		),
 
-	/** Pause/resume/close a mediator session (mediation pause ≠ Run pause). */
+	/** Mute/unmute a mediator session (PATCH accepts ONLY muted +
+	 * expected_version; lifecycle transitions are the separate POSTs below). */
 	setSessionMuted: (sessionId: string, muted: boolean, expectedVersion?: number) =>
 		patchJSON<MediationSession>(`/api/mediator-sessions/${sessionId}`, {
 			muted,
@@ -1703,4 +1761,260 @@ export const api = {
 				? { expected_version: expectedVersion }
 				: {}),
 		}),
+	pauseMediatorSession: (sessionId: string) =>
+		postJSON<MediationSession>(
+			`/api/mediator-sessions/${encodeURIComponent(sessionId)}/pause`,
+		),
+	resumeMediatorSession: (sessionId: string) =>
+		postJSON<MediationSession>(
+			`/api/mediator-sessions/${encodeURIComponent(sessionId)}/resume`,
+		),
+	closeMediatorSession: (sessionId: string) =>
+		postJSON<MediationSession>(
+			`/api/mediator-sessions/${encodeURIComponent(sessionId)}/close`,
+		),
+
+	// ── Venue template library (科研工作流 08 §8.2–8.9) ──────────────
+	listTemplates: (params?: {
+		workspace_id?: string | null;
+		status?: string;
+		q?: string;
+	}) => {
+		const qs = new URLSearchParams();
+		if (params?.workspace_id) qs.set("workspace_id", params.workspace_id);
+		if (params?.status) qs.set("status", params.status);
+		if (params?.q) qs.set("q", params.q);
+		const suffix = qs.toString() ? `?${qs.toString()}` : "";
+		return getJSON<VenueTemplate[]>(`/api/templates${suffix}`);
+	},
+	searchTemplates: (params: {
+		q?: string;
+		issn?: string;
+		workspace_id?: string | null;
+		year_edition?: string;
+		top_k?: number;
+	}) => {
+		const qs = new URLSearchParams();
+		if (params.q) qs.set("q", params.q);
+		if (params.issn) qs.set("issn", params.issn);
+		if (params.workspace_id) qs.set("workspace_id", params.workspace_id);
+		if (params.year_edition) qs.set("year_edition", params.year_edition);
+		if (params.top_k) qs.set("top_k", String(params.top_k));
+		return getJSON<{ count: number; results: TemplateMatch[] }>(
+			`/api/templates/search?${qs.toString()}`,
+		);
+	},
+	getTemplate: (id: string) =>
+		getJSON<VenueTemplateDetail>(
+			`/api/templates/${encodeURIComponent(id)}`,
+		),
+	createTemplate: (body: {
+		workspace_id?: string | null;
+		venue_name: string;
+		aliases?: string[];
+		publisher?: string | null;
+		issn?: string | null;
+		template_type?: VenueTemplateType;
+		year_edition?: string | null;
+		profile_json?: Record<string, unknown>;
+		profile_md?: string | null;
+	}) => postJSON<VenueTemplate>("/api/templates", body),
+	updateTemplate: (id: string, fields: Record<string, unknown>) =>
+		patchJSON<VenueTemplate>(
+			`/api/templates/${encodeURIComponent(id)}`,
+			fields,
+		),
+	confirmTemplate: (id: string, note?: string) =>
+		postJSON<VenueTemplate & { decision_note?: string }>(
+			`/api/templates/${encodeURIComponent(id)}/confirm`,
+			note ? { note } : {},
+		),
+	archiveTemplate: (id: string) =>
+		postJSON<VenueTemplate>(
+			`/api/templates/${encodeURIComponent(id)}/archive`,
+			{},
+		),
+	deleteTemplate: (id: string) =>
+		deleteJSON<{ ok: boolean }>(`/api/templates/${encodeURIComponent(id)}`),
+	/** RAW-body upload (not multipart); zip bundles are safe-extracted server-side. */
+	uploadTemplate: (
+		file: File,
+		meta: {
+			workspace_id?: string | null;
+			venue_name?: string;
+			year_edition?: string;
+			template_type?: VenueTemplateType;
+			issn?: string;
+		},
+	) => {
+		const qs = new URLSearchParams({ name: file.name });
+		if (meta.workspace_id) qs.set("workspace_id", meta.workspace_id);
+		if (meta.venue_name) qs.set("venue_name", meta.venue_name);
+		if (meta.year_edition) qs.set("year_edition", meta.year_edition);
+		if (meta.template_type) qs.set("template_type", meta.template_type);
+		if (meta.issn) qs.set("issn", meta.issn);
+		return fetch(apiUrl(`/api/templates/upload?${qs.toString()}`), {
+			method: "POST",
+			headers: { "content-type": "application/octet-stream" },
+			body: file,
+		}).then(async (r) => {
+			if (!r.ok) throw await responseError(r);
+			return (await r.json()) as VenueTemplate;
+		});
+	},
+	templateFileUrl: (id: string, path: string) =>
+		apiUrl(
+			`/api/templates/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
+		),
+	rebuildTemplates: () =>
+		postJSON<{ ok: boolean; restored: number }>("/api/templates/rebuild", {}),
+	reindexTemplates: () =>
+		postJSON<{ ok: boolean; done: number; total: number }>(
+			"/api/templates/reindex",
+			{},
+			180000,
+		),
+
+	// ── Writing evaluation (blueprint §7 / P1-D) ─────────────────────
+	writingEvalSets: () =>
+		getJSON<{ sets: WritingEvalSetSummary[] }>("/api/writing-eval/sets"),
+	createWritingEvalSet: (body: Record<string, unknown>) =>
+		postJSON<WritingEvalSetSummary>("/api/writing-eval/sets", body),
+	deleteWritingEvalSet: (setId: string) =>
+		deleteJSON<{ ok: boolean }>(
+			`/api/writing-eval/sets/${encodeURIComponent(setId)}`,
+		),
+	buildWritingEvalSet: (body: {
+		set_id: string;
+		version: string;
+		workspace_id?: string | null;
+		variant?: string;
+		discipline?: "stem" | "humanities" | "mixed";
+		sample?: number;
+		negative_controls?: boolean;
+		save?: boolean;
+	}) =>
+		postJSON<{ set_id: string; n_cases?: number; cases: unknown[] }>(
+			"/api/writing-eval/build",
+			body,
+			180000,
+		),
+	/** Synchronous: resolves when every case has run (can take minutes). */
+	runWritingEval: (body: {
+		set_id: string;
+		agent_id?: string;
+		adapter_id?: string;
+		model?: string;
+		workspace_id?: string | null;
+	}) =>
+		postJSON<WritingEvalRunResult>("/api/writing-eval/run", body, 600000),
+
+	// ── U8 benchmark suites (offline harness, scratch DB) ────────────
+	benchmarkSuites: () =>
+		getJSON<{ suites: BenchmarkSuiteInfo[] }>("/api/benchmark/suites"),
+	/** Synchronous: shells the harness on an isolated scratch DB (tens of seconds). */
+	runBenchmarkSuites: (suites?: string[] | null) =>
+		postJSON<BenchmarkSuiteReport>(
+			"/api/benchmark/suites/run",
+			{ suites: suites ?? null },
+			600000,
+		),
+
+	// ── Deletion / active forgetting (Gatemen) ───────────────────────
+	/** Synchronous: the whole erase pipeline + 4 probes run before responding.
+	 *  Kill-switch off → {status:"skipped"} with NO deletion_id. */
+	createDeletion: (
+		convId: string,
+		body: {
+			root_resource_refs: string[];
+			subject_ids?: string[];
+			reason?: string | null;
+		},
+	) =>
+		postJSON<DeletionCreateResult>(
+			`/api/conversations/${encodeURIComponent(convId)}/deletions`,
+			body,
+			300000,
+		),
+	listDeletions: (convId: string, limit = 50) =>
+		getJSON<{ deletions: DeletionRequest[] }>(
+			`/api/conversations/${encodeURIComponent(convId)}/deletions?limit=${limit}`,
+		),
+	getDeletion: (convId: string, deletionId: string) =>
+		getJSON<DeletionRequest>(
+			`/api/conversations/${encodeURIComponent(convId)}/deletions/${encodeURIComponent(deletionId)}`,
+		),
+
+	// ── Research deep configs ────────────────────────────────────────
+	getEvidenceConfig: () =>
+		getJSON<EvidenceConfigView>("/api/research/evidence-config"),
+	updateEvidenceConfig: (body: {
+		api_base_url?: string;
+		api_model?: string;
+		api_key?: string;
+		max_chunks?: number;
+	}) => putJSON<EvidenceConfigView>("/api/research/evidence-config", body),
+	testEvidenceConfig: (body?: {
+		api_base_url?: string;
+		api_model?: string;
+		api_key?: string;
+		max_chunks?: number;
+	}) =>
+		postJSON<{ ok: boolean; model: string }>(
+			"/api/research/evidence-config/test",
+			body ?? {},
+			180000,
+		),
+	getCitationConfig: () =>
+		getJSON<CitationConfigView>("/api/research/citation-config"),
+	updateCitationConfig: (body: {
+		s2_api_key?: string;
+		crossref_mailto?: string;
+	}) => putJSON<CitationConfigView>("/api/research/citation-config", body),
+	getExternalSearchConfig: () =>
+		getJSON<ExternalSearchConfigView>("/api/research/external-search-config"),
+	updateExternalSearchConfig: (body: {
+		servers: Record<
+			string,
+			{ enabled?: boolean; env?: Record<string, string> }
+		>;
+	}) =>
+		putJSON<ExternalSearchConfigView>(
+			"/api/research/external-search-config",
+			body,
+		),
+
+	// ── Runtime ledger (read-only; UPDATE U0–U8) ─────────────────────
+	listConversationRuns: (convId: string) =>
+		getJSON<{ runs: RuntimeRunSummary[] }>(
+			`/api/conversations/${encodeURIComponent(convId)}/runs`,
+		),
+	getRuntimeRun: (runId: string) =>
+		getJSON<RuntimeRunDetail>(
+			`/api/runtime/runs/${encodeURIComponent(runId)}`,
+		),
+	getRuntimeTimeline: (runId: string, after = 0) =>
+		getJSON<{ events: RuntimeEvent[] }>(
+			`/api/runtime/runs/${encodeURIComponent(runId)}/timeline?after=${after}`,
+		),
+	getRuntimeWaits: (runId: string, status?: string) =>
+		getJSON<{ waits: RuntimeWait[] }>(
+			`/api/runtime/runs/${encodeURIComponent(runId)}/waits${status ? `?status=${status}` : ""}`,
+		),
+	getRuntimeCheckpoints: (runId: string, status?: string) =>
+		getJSON<{ checkpoints: RuntimeCheckpoint[] }>(
+			`/api/runtime/runs/${encodeURIComponent(runId)}/checkpoints${status ? `?status=${status}` : ""}`,
+		),
+	getRuntimeRecoveryPoint: (runId: string) =>
+		getJSON<{ checkpoint: RuntimeCheckpoint | null }>(
+			`/api/runtime/runs/${encodeURIComponent(runId)}/recovery-point`,
+		),
+	getRuntimeEffects: (runId: string, status?: string) =>
+		getJSON<{ effects: RuntimeEffect[] }>(
+			`/api/runtime/runs/${encodeURIComponent(runId)}/effects${status ? `?status=${status}` : ""}`,
+		),
+	getRuntimeLease: (runId: string) =>
+		getJSON<{ lease: RuntimeLease | null }>(
+			`/api/runtime/runs/${encodeURIComponent(runId)}/lease`,
+		),
 };

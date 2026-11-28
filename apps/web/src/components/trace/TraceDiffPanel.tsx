@@ -37,6 +37,7 @@ import {
 	traceDiffArtifactKind,
 } from "../../lib/traceDiff";
 import { useStore } from "../../store";
+import { Select } from "../Select";
 import { ConfidenceBadge } from "./ConfidenceBadge";
 
 const TONE_CHIP: Record<Tone, string> = {
@@ -241,11 +242,11 @@ export function TraceDiffPanel() {
 				<span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] text-[12px] text-[var(--color-fg-2)] max-w-[200px]">
 					<span className="truncate">{wsName ?? t("lineageNoWorkspaceShort", lang)}</span>
 				</span>
-				<select
+				<Select
 					value={selectedPath ?? ""}
 					onChange={(e) => setSelectedPath(e.target.value)}
 					disabled={artifacts.length === 0}
-					className="px-2.5 py-1.5 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[12px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)] transition-colors max-w-[280px] disabled:opacity-50"
+					className="max-w-[280px]"
 				>
 					<option value="" disabled>
 						{t("traceDiffSelect", lang)}
@@ -255,7 +256,7 @@ export function TraceDiffPanel() {
 							{a.name}
 						</option>
 					))}
-				</select>
+				</Select>
 				<span className="text-[11px] text-[var(--color-fg-3)] tabular">
 					{t("traceDiffArtifacts", lang)} · {artifacts.length}
 				</span>

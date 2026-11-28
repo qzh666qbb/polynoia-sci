@@ -1,18 +1,9 @@
 import {
-	Activity,
 	Archive,
-	BarChart3,
-	BookOpen,
-	ChevronDown,
 	ChevronLeft,
 	ChevronRight,
-	FlaskConical,
 	FolderPlus,
-	GitBranch,
-	Lock,
 	MoreHorizontal,
-	PanelLeftClose,
-	PanelLeftOpen,
 	Pencil,
 	Plug,
 	Plus,
@@ -22,7 +13,6 @@ import {
 	Sparkles,
 	Trash2,
 	UserPlus,
-	Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -30,7 +20,6 @@ import { type ConversationSummary, api } from "../lib/api";
 import { t } from "../lib/i18n";
 import type { Agent, Workspace } from "../lib/types";
 import { useStore } from "../store";
-import { BrandIcon } from "./BrandIcon";
 import { NewContactModal } from "./NewContactModal";
 
 /** Adapter id → human label for display in contact rows. */
@@ -44,10 +33,7 @@ import { isMobile as _isMobile } from "../lib/platform";
 import { ConvRolesModal } from "./ConvRolesModal";
 import { NewConvModal } from "./NewConvModal";
 import { NewProjectModal } from "./NewProjectModal";
-import { OnboardingModal } from "./OnboardingModal";
 import { SidebarConvGroups } from "./sidebar/SidebarConvGroups";
-
-import { ThemeToggle } from "./ThemeToggle";
 
 export function Sidebar({
 	activeConvId,
@@ -60,7 +46,6 @@ export function Sidebar({
 	const workspaces = useStore((s) => s.workspaces);
 	const servers = useStore((s) => s.servers);
 	const setView = useStore((s) => s.setView);
-	const toggleSidebar = useStore((s) => s.toggleSidebar);
 	const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
 	const setSidebarCollapsed = useStore((s) => s.setSidebarCollapsed);
 	const setSearchOverlayOpen = useStore((s) => s.setSearchOverlayOpen);
@@ -127,8 +112,9 @@ export function Sidebar({
 	const [newContactOpen, setNewContactOpen] = useState(false);
 	const [editingContact, setEditingContact] = useState<Agent | null>(null);
 
-	// 适配器管理(原 OnboardingModal)— 二级,从 NewContactModal footer / 联系人空状态进入
-	const [onboardingOpen, setOnboardingOpen] = useState(false);
+	// 适配器管理(OnboardingModal)— App 单点挂载;这里、rail 齿轮或任何视图
+	// 都通过全局 store 开关打开。
+	const setAdapterManagerOpen = useStore((s) => s.setAdapterManagerOpen);
 
 	// 淡化项目:侧栏没有「新建项目」主入口了,改由对话内「接入工作区」弹窗按需触发。
 	useEffect(() => {
@@ -225,39 +211,6 @@ export function Sidebar({
 			onMouseDown={startSbResize}
 			onDoubleClick={() => setSbWidth(260)}
 			title={t("dragToResizeSidebar", lang)}
-			className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize z-30 group"
-		>
-			<div className="absolute inset-y-0 right-0 w-0.5 bg-transparent group-hover:bg-[var(--color-accent)] transition-colors duration-150" />
-		</div>
-	);
-
-	// Collapsed rail: drag its right edge RIGHT past EXPAND_AT to restore the
-	// full sidebar (symmetric with drag-left-to-collapse). Double-click expands
-	// too. The restored width is whatever sbWidth held.
-	const startRailExpand = (e: React.MouseEvent) => {
-		e.preventDefault();
-		document.body.classList.add("polynoia-resizing");
-		const startX = e.clientX;
-		const EXPAND_AT = 40;
-		const onUp = () => {
-			document.body.classList.remove("polynoia-resizing");
-			window.removeEventListener("mousemove", onMove);
-			window.removeEventListener("mouseup", onUp);
-		};
-		const onMove = (ev: MouseEvent) => {
-			if (ev.clientX - startX > EXPAND_AT) {
-				onUp();
-				setSidebarCollapsed(false);
-			}
-		};
-		window.addEventListener("mousemove", onMove);
-		window.addEventListener("mouseup", onUp);
-	};
-	const railResizeHandle = (
-		<div
-			onMouseDown={startRailExpand}
-			onDoubleClick={() => setSidebarCollapsed(false)}
-			title={t("dragToExpandSidebar", lang)}
 			className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize z-30 group"
 		>
 			<div className="absolute inset-y-0 right-0 w-0.5 bg-transparent group-hover:bg-[var(--color-accent)] transition-colors duration-150" />
@@ -436,6 +389,17 @@ export function Sidebar({
 		const id = setInterval(refreshAdapterStatus, 30_000);
 		return () => clearInterval(id);
 	}, [refreshAdapterStatus]);
+	// The adapter manager mounts in App (the rail gear opens it from any view);
+	// refresh the pill + first-run card as soon as it reports a change instead
+	// of waiting for the 30s heartbeat tick.
+	useEffect(() => {
+		const onAdaptersChanged = () => {
+			void refreshAdapterStatus();
+		};
+		window.addEventListener("polynoia:adapters-changed", onAdaptersChanged);
+		return () =>
+			window.removeEventListener("polynoia:adapters-changed", onAdaptersChanged);
+	}, [refreshAdapterStatus]);
 	useEffect(() => {
 		if (adapterStatusLoaded && adapterStatus.enabled === 0)
 			setAdapterStepSeen(true);
@@ -487,113 +451,10 @@ export function Sidebar({
 
 	const inWorkspace = !!activeWorkspaceId;
 
-	// ─── Collapsed: narrow icon rail (VS Code activity-bar style) ───
-	// Doesn't disappear — shrinks to icon width: expand button + monogram +
-	// search + a column of conversation/project avatars + theme toggle.
-	if (sidebarCollapsed && !mobile) {
-		return (
-			<aside className="relative w-[52px] flex-shrink-0 flex flex-col items-center gap-1 py-3 bg-[var(--color-sidebar)] text-[var(--color-sidebar-fg)] border-r border-[var(--color-sidebar-line)]">
-				{railResizeHandle}
-				<button
-					type="button"
-					onClick={toggleSidebar}
-					title={t("expandSidebar", lang)}
-					aria-label={t("expandSidebar", lang)}
-					className="p-2 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-				>
-					<PanelLeftOpen size={18} />
-				</button>
-				<button
-					type="button"
-					onClick={() => setSearchOverlayOpen(true)}
-					title={t("searchShortcut", lang)}
-					aria-label="搜索"
-					className="p-2 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-				>
-					<Search size={17} />
-				</button>
-				<div className="w-7 h-px bg-[var(--color-sidebar-line)] my-1" />
-
-				{/* Primary column. Keeps the SAME relative order as the expanded
-            sidebar: workspace → conversations; global → 联系人 first, then
-            项目 (a small gap divides the two groups). py-1 so top/bottom
-            avatars + their active ring aren't clipped by overflow. */}
-				<div className="flex-1 w-full min-h-0 overflow-y-auto flex flex-col items-center gap-1.5 py-1">
-					{inWorkspace
-						? wsConvs.map((c) => {
-								const first = c.members
-									.filter((m) => m !== "you")
-									.map((id) => agents.find((a) => a.id === id))
-									.find(Boolean);
-								const active = c.id === activeConvId;
-								return (
-									<button
-										key={c.id}
-										type="button"
-										onClick={() => onSelectConv(c.id, c.members, c.title)}
-										title={c.title}
-										className={`w-7 h-7 rounded-full grid place-items-center text-white text-[9.5px] font-medium transition flex-shrink-0 ${
-											active
-												? "ring-2 ring-[var(--color-accent)]"
-												: "ring-1 ring-[var(--color-sidebar-line)] hover:ring-[var(--color-sidebar-muted)]"
-										}`}
-										style={{
-											background: first?.color ?? "var(--color-sidebar-muted)",
-										}}
-									>
-										{first?.initials ?? c.title.slice(0, 1)}
-									</button>
-								);
-							})
-						: // Global: 联系人(圆,上) → 小间隔 → 项目(方,下) — mirrors the
-							// expanded sidebar's order so collapsing doesn't reshuffle.
-							[
-								...contacts.map((a) => {
-									const active = activeConvId === `dm-${a.id}`;
-									return (
-										<button
-											key={`c-${a.id}`}
-											type="button"
-											onClick={() =>
-												onSelectConv(`dm-${a.id}`, [a.id, "you"], a.name)
-											}
-											title={a.name}
-											className={`w-7 h-7 rounded-full grid place-items-center text-white text-[9.5px] font-medium transition flex-shrink-0 ${
-												active
-													? "ring-2 ring-[var(--color-accent)]"
-													: "ring-1 ring-[var(--color-sidebar-line)] hover:ring-[var(--color-sidebar-muted)]"
-											}`}
-											style={{ background: a.color }}
-										>
-											{a.initials}
-										</button>
-									);
-								}),
-								workspaces.length > 0 && contacts.length > 0 ? (
-									<div
-										key="rail-sep"
-										className="w-6 h-px bg-[var(--color-sidebar-line)] my-0.5 flex-shrink-0"
-									/>
-								) : null,
-								...workspaces.map((w) => (
-									<button
-										key={`ws-${w.id}`}
-										type="button"
-										onClick={() => setActiveWorkspace(w.id)}
-										title={w.name}
-										className="w-7 h-7 rounded-lg grid place-items-center text-[11px] font-display font-semibold text-[var(--color-sidebar-fg)] bg-[var(--color-sidebar-hover)] ring-1 ring-[var(--color-sidebar-line)] hover:ring-[var(--color-sidebar-muted)] transition flex-shrink-0"
-									>
-										{w.name.slice(0, 1)}
-									</button>
-								)),
-							]}
-				</div>
-
-				<div className="w-7 h-px bg-[var(--color-sidebar-line)] my-1" />
-				<ThemeToggle />
-			</aside>
-		);
-	}
+	// ─── Collapsed: the panel hides entirely (VS Code Cmd+B idiom) ───
+	// The activity rail carries the expand affordance, so collapsing never
+	// leaves a second icon strip beside the rail.
+	if (sidebarCollapsed && !mobile) return null;
 
 	// ─── Layer 2: workspace 内对话列表 ───
 	if (inWorkspace) {
@@ -641,89 +502,6 @@ export function Sidebar({
 							<SlidersHorizontal size={15} />
 						</button>
 					)}
-					{!mobile && (
-						<button
-							type="button"
-							onClick={toggleSidebar}
-							title={t("collapseSidebar", lang)}
-							aria-label="收起侧栏"
-							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
-						>
-							<PanelLeftClose size={15} />
-						</button>
-					)}
-					<button
-						type="button"
-						onClick={() => setView("contacts")}
-						title={t("contacts", lang)}
-						aria-label={t("contacts", lang)}
-						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
-					>
-						<Users size={15} />
-					</button>
-					<button
-						type="button"
-						onClick={() => setView("quality")}
-						title={t("agentQualityPanel", lang)}
-						aria-label={t("agentQualityPanel", lang)}
-						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
-					>
-						<BarChart3 size={15} />
-					</button>
-					<button
-						type="button"
-						onClick={() => setView("literature")}
-						title={t("literature", lang)}
-						aria-label={t("literature", lang)}
-						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
-					>
-						<BookOpen size={15} />
-					</button>
-					<button
-						type="button"
-						onClick={() => setView("lineage")}
-						title={t("lineage", lang)}
-						aria-label={t("lineage", lang)}
-						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
-					>
-						<GitBranch size={15} />
-					</button>
-					<button
-						type="button"
-						onClick={() => setView("runs")}
-						title={t("runs", lang)}
-						aria-label={t("runs", lang)}
-						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
-					>
-						<FlaskConical size={15} />
-					</button>
-					<button
-						type="button"
-						onClick={() => setView("trace")}
-						title={t("trace", lang)}
-						aria-label={t("trace", lang)}
-						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
-					>
-						<Activity size={15} />
-					</button>
-					<button
-						type="button"
-						onClick={() => setView("repro")}
-						title={t("repro", lang)}
-						aria-label={t("repro", lang)}
-						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
-					>
-						<Lock size={15} />
-					</button>
-					<button
-						type="button"
-						onClick={() => setView("archive")}
-						title={t("viewArchive", lang)}
-						aria-label={t("viewArchive", lang)}
-						className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors flex-shrink-0"
-					>
-						<Archive size={15} />
-					</button>
 				</header>
 
 				{srv && !srv.online && (
@@ -820,25 +598,9 @@ export function Sidebar({
 				</div>
 
 				<Footer
-					onOpenAdapters={() => setOnboardingOpen(true)}
+					onOpenAdapters={() => setAdapterManagerOpen(true)}
 					adapterStatus={adapterStatus}
 				/>
-				{onboardingOpen && (
-					<OnboardingModal
-						onClose={() => setOnboardingOpen(false)}
-						onAgentsChanged={async () => {
-							// Immediate refresh — first-run card + footer pill update
-							// without waiting for the 30s heartbeat tick.
-							await refreshAdapterStatus();
-							try {
-								const list = await api.agents();
-								useStore.setState({ agents: list });
-							} catch {
-								// ignore
-							}
-						}}
-					/>
-				)}
 				{!mobile && newProjectOpen && (
 					<NewProjectModal
 						editing={editingWorkspace}
@@ -877,136 +639,16 @@ export function Sidebar({
 			style={{ width: sbWidth }}
 		>
 			{sbResizeHandle}
-			{/* Wordmark — editorial,横向呼吸大,底部一根橙色 hair-line 作为
-          整个 sidebar 的"标题章"暗示。不再用黑色 border 硬切。 */}
-			<header className="relative flex flex-col items-start gap-3 px-5 pt-5 pb-5">
-				{/* Collapse the whole sidebar (VS Code Cmd+B). Re-open via the chat
-            header's expand button or Cmd+B. Desktop only — on mobile the
-            sidebar is the full-screen home list, never collapsed. */}
-				{!mobile && (
-					<div className="absolute top-4 right-4 flex items-center gap-0.5">
-						{/* Contacts — dedicated page; sidebar stays pure conversations. */}
-						<button
-							type="button"
-							onClick={() => setView("contacts")}
-							title={t("contacts", lang)}
-							aria-label={t("contacts", lang)}
-							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-						>
-							<Users size={15} />
-						</button>
-						{/* Agent quality dashboard — composite scores + benchmark matrix. */}
-						<button
-							type="button"
-							onClick={() => setView("quality")}
-							title={t("agentQualityPanel", lang)}
-							aria-label={t("agentQualityPanel", lang)}
-							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-						>
-							<BarChart3 size={15} />
-						</button>
-						{/* 文献库 — 科研文献管理入口。 */}
-						<button
-							type="button"
-							onClick={() => setView("literature")}
-							title={t("literature", lang)}
-							aria-label={t("literature", lang)}
-							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-						>
-							<BookOpen size={15} />
-						</button>
-						{/* 数据血缘 — 实验台账的 file→run→file 溯源视图。 */}
-						<button
-							type="button"
-							onClick={() => setView("lineage")}
-							title={t("lineage", lang)}
-							aria-label={t("lineage", lang)}
-							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-						>
-							<GitBranch size={15} />
-						</button>
-						{/* 扫描与对比 — A/B 运行结构差异 + 参数扫描/响应面（接台账）。 */}
-						<button
-							type="button"
-							onClick={() => setView("runs")}
-							title={t("runs", lang)}
-							aria-label={t("runs", lang)}
-							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-						>
-							<FlaskConical size={15} />
-						</button>
-						{/* 执行轨迹 — 治理投影上的瀑布图 + 因果 DAG（事实/推断/未知）。 */}
-						<button
-							type="button"
-							onClick={() => setView("trace")}
-							title={t("trace", lang)}
-							aria-label={t("trace", lang)}
-							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-						>
-							<Activity size={15} />
-						</button>
-						{/* 复现锁 — 锁定实验输入与契约, 检漂移 + 一键复现。 */}
-						<button
-							type="button"
-							onClick={() => setView("repro")}
-							title={t("repro", lang)}
-							aria-label={t("repro", lang)}
-							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-						>
-							<Lock size={15} />
-						</button>
-						{/* Archive entry — archived conversations leave the flat list; this
-              is the only Layer-1 way back to them. */}
-						<button
-							type="button"
-							onClick={() => setView("archive")}
-							title={t("viewArchive", lang)}
-							aria-label={t("viewArchive", lang)}
-							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-						>
-							<Archive size={15} />
-						</button>
-						<button
-							type="button"
-							onClick={toggleSidebar}
-							title={t("collapseSidebar", lang)}
-							aria-label="收起侧栏"
-							className="p-1.5 rounded-md text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-colors"
-						>
-							<PanelLeftClose size={16} />
-						</button>
-					</div>
-				)}
-				{/* Brand mark — the 三色交叠 (triad) concept per the 图标 9版 handoff:
-            the in-app logo uses column 2 on all platforms (web favicon stays
-            the mono "P" — see assets/brand/README.md). 40×40 to match the old
-            monogram's footprint above the wordmark. */}
-				<BrandIcon
-					concept="triad"
-					platform="web"
-					size={mobile ? 46 : 40}
-					className="rounded-lg"
-				/>
-				<div className="flex flex-col items-start leading-tight">
-					<span
-						className={`font-display font-medium tracking-wide leading-none ${
-							mobile ? "text-[27px]" : "text-[20px]"
-						}`}
-						style={{ color: "var(--color-sidebar-fg)" }}
-					>
-						Polynoia
-					</span>
-					<span
-						aria-hidden
-						className="font-mono text-[9.5px] uppercase tracking-[0.22em] text-[var(--color-sidebar-muted)] mt-1.5"
-					>
-						agent hub
-					</span>
-				</div>
-				{/* 橙色 hair-line 收尾 wordmark */}
+			{/* Wordmark only — the rail already carries the brand mark and the
+			    panel toggle, so this header is a single unclipped title row.
+			    Orange hair-line keeps the editorial "title chapter" cue. */}
+			<header className="relative flex h-12 flex-shrink-0 items-center px-4">
+				<span className="whitespace-nowrap font-display text-[15px] font-medium tracking-wide leading-none text-[var(--color-sidebar-fg)]">
+					Polynoia
+				</span>
 				<span
 					aria-hidden
-					className="absolute left-5 right-5 bottom-0 h-px"
+					className="absolute left-4 right-4 bottom-0 h-px"
 					style={{
 						background:
 							"linear-gradient(to right, var(--color-accent) 0%, var(--color-accent) 32%, transparent 100%)",
@@ -1022,7 +664,7 @@ export function Sidebar({
 			{adapterStatusLoaded && adapterStatus.enabled === 0 && (
 				<button
 					type="button"
-					onClick={() => setOnboardingOpen(true)}
+					onClick={() => setAdapterManagerOpen(true)}
 					className="group relative mx-3 mt-4 mb-1 p-3.5 text-left rounded-sm border border-dashed border-[var(--color-accent)]/40 bg-[var(--color-accent)]/[0.04] hover:border-[var(--color-accent)] hover:bg-[var(--color-accent)]/[0.08] transition-all duration-200 overflow-hidden"
 				>
 					{/* 顶部 hair-line 橙色,跟 modal-card identity 呼应 */}
@@ -1031,13 +673,13 @@ export function Sidebar({
 						className="absolute top-0 left-0 right-0 h-[1.5px]"
 						style={{ background: "var(--color-accent)" }}
 					/>
-					<div className="flex items-baseline gap-2 mb-1.5">
-						<span className="font-mono text-[9.5px] uppercase tracking-[0.25em] text-[var(--color-accent)]">
+					<div className="mb-1.5">
+						<div className="mb-1 whitespace-nowrap font-mono text-[9.5px] uppercase tracking-[0.25em] text-[var(--color-accent)]">
 							{t("firstRunStep", lang)}
-						</span>
-						<span className="font-display text-[14px] text-[var(--color-sidebar-fg)] tracking-wide">
+						</div>
+						<div className="font-display text-[14px] text-[var(--color-sidebar-fg)] tracking-wide">
 							{t("firstRunTitle", lang)}
-						</span>
+						</div>
 					</div>
 					<div className="text-[11.5px] leading-relaxed text-[var(--color-sidebar-muted)] mb-2.5">
 						{t("firstRunBody", lang)}
@@ -1069,13 +711,13 @@ export function Sidebar({
 							className="absolute top-0 left-0 right-0 h-[1.5px]"
 							style={{ background: "var(--color-accent)" }}
 						/>
-						<div className="flex items-baseline gap-2 mb-1.5">
-							<span className="font-mono text-[9.5px] uppercase tracking-[0.25em] text-[var(--color-accent)]">
+						<div className="mb-1.5">
+							<div className="mb-1 whitespace-nowrap font-mono text-[9.5px] uppercase tracking-[0.25em] text-[var(--color-accent)]">
 								{t(adapterStepSeen ? "secondRunStep" : "firstRunStep", lang)}
-							</span>
-							<span className="font-display text-[14px] text-[var(--color-sidebar-fg)] tracking-wide">
+							</div>
+							<div className="font-display text-[14px] text-[var(--color-sidebar-fg)] tracking-wide">
 								{t("secondRunTitle", lang)}
-							</span>
+							</div>
 						</div>
 						<div className="text-[11.5px] leading-relaxed text-[var(--color-sidebar-muted)] mb-2.5">
 							{t("secondRunBody", lang)}
@@ -1210,7 +852,7 @@ export function Sidebar({
 				/>
 			</div>
 			<Footer
-				onOpenAdapters={() => setOnboardingOpen(true)}
+				onOpenAdapters={() => setAdapterManagerOpen(true)}
 				adapterStatus={adapterStatus}
 			/>
 			{!mobile && newProjectOpen && (
@@ -1257,7 +899,7 @@ export function Sidebar({
 						setNewContactOpen(false);
 						setEditingContact(null);
 					}}
-					onOpenAdapterManager={() => setOnboardingOpen(true)}
+					onOpenAdapterManager={() => setAdapterManagerOpen(true)}
 					onCreated={async () => {
 						try {
 							const list = await api.agents();
@@ -1291,24 +933,6 @@ export function Sidebar({
 						window.dispatchEvent(new CustomEvent("polynoia:resync-lists"));
 						setNewConvWorkspace(null);
 						onSelectConv(id, members, title);
-					}}
-				/>
-			)}
-			{onboardingOpen && (
-				<OnboardingModal
-					onClose={() => setOnboardingOpen(false)}
-					onAgentsChanged={async () => {
-						// CRITICAL: refresh adapter status first so the Sidebar
-						// footer pill + first-run guide card update synchronously
-						// with the modal badge. Without this the Layer 1 sidebar
-						// appears frozen even though the modal works.
-						await refreshAdapterStatus();
-						try {
-							const list = await api.agents();
-							useStore.setState({ agents: list });
-						} catch {
-							// ignore
-						}
 					}}
 				/>
 			)}
@@ -1597,66 +1221,6 @@ function ConvRow({
 	);
 }
 
-function SectionHeader({
-	label,
-	count,
-	open,
-	onToggle,
-	onAction,
-	actionTitle,
-}: {
-	label: string;
-	count: number;
-	open: boolean;
-	onToggle: () => void;
-	/** Optional inline action shown only on hover (e.g. + 新建项目). */
-	onAction?: () => void;
-	actionTitle?: string;
-}) {
-	return (
-		<div className="group flex items-center gap-2 px-3 pt-3.5 pb-2">
-			<button
-				type="button"
-				onClick={onToggle}
-				className="flex items-baseline gap-2.5 flex-1 min-w-0 text-left transition-colors duration-150"
-			>
-				{/* 章节名 — Chinese editorial,15.5px Noto Serif SC。
-            中文不用 tracking-wider(字间多余空隙难看),靠字号 + weight 立 hierarchy */}
-				<span className="font-display text-[15.5px] font-medium text-[var(--color-sidebar-fg)] opacity-95 group-hover:opacity-100 transition-opacity">
-					{label}
-				</span>
-				{/* Count — mono-numerals,极小 fg-muted。不再 padStart,直接计数 */}
-				{count > 0 && (
-					<span className="font-mono text-[11px] text-[var(--color-sidebar-muted)] opacity-70">
-						{count}
-					</span>
-				)}
-				{/* 折叠指示器 — 右对齐,smooth rotate */}
-				<ChevronDown
-					size={12}
-					className={`ml-auto text-[var(--color-sidebar-muted)] transition-transform duration-300 ${
-						open ? "rotate-0" : "-rotate-90"
-					}`}
-					style={{ transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)" }}
-				/>
-			</button>
-			{onAction && (
-				<button
-					type="button"
-					onClick={onAction}
-					title={actionTitle}
-					className="press-down p-1 rounded opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 focus:opacity-100 hover:bg-[var(--color-sidebar-active)] text-[var(--color-sidebar-muted)] hover:text-[var(--color-accent)] transition-all duration-200"
-				>
-					<Plus
-						size={12}
-						className="transition-transform duration-300 hover:rotate-90"
-					/>
-				</button>
-			)}
-		</div>
-	);
-}
-
 function Footer({
 	onOpenAdapters,
 	adapterStatus,
@@ -1665,7 +1229,6 @@ function Footer({
 	adapterStatus?: { enabled: number; total: number };
 }) {
 	const lang = useStore((s) => s.lang);
-	const setLang = useStore((s) => s.setLang);
 	const status = adapterStatus ?? { enabled: 0, total: 0 };
 	const hasEnabled = status.enabled > 0;
 	return (
@@ -1683,20 +1246,20 @@ function Footer({
 					我
 				</div>
 				<div className="flex-1 min-w-0">
-					<div className="text-[12.5px] font-medium text-[var(--color-sidebar-fg)] leading-tight">
+					<div className="truncate text-[12.5px] font-medium text-[var(--color-sidebar-fg)] leading-tight">
 						陈宇轩
 					</div>
 					{/* Adapter status pill — count-only。0 时 "未接入适配器",
-              >=1 时 "N 个适配器已接入"。状态切换有 color + opacity transition。 */}
+              >=1 时 "N 个适配器已接入"。truncate 保证窄宽度下截断而非竖排。 */}
 					<button
 						type="button"
 						onClick={onOpenAdapters}
-						className="group inline-flex items-center gap-1 mt-0.5 -ml-0.5 px-1 py-0.5 rounded-sm text-[10px] hover:bg-[var(--color-sidebar-hover)] transition-all duration-300"
+						className="group inline-flex min-w-0 max-w-full items-center gap-1 mt-0.5 -ml-0.5 px-1 py-0.5 rounded-sm text-[10px] hover:bg-[var(--color-sidebar-hover)] transition-all duration-300"
 						title={t("manageAdapters", lang)}
 					>
 						<Plug
 							size={9}
-							className={`transition-colors duration-300 ${
+							className={`flex-shrink-0 transition-colors duration-300 ${
 								hasEnabled
 									? "text-[var(--color-accent)]"
 									: "text-[var(--color-sidebar-muted)]"
@@ -1705,7 +1268,7 @@ function Footer({
 						{hasEnabled ? (
 							<span
 								key="has-enabled"
-								className="anim-fade-up text-[var(--color-sidebar-muted)] group-hover:text-[var(--color-sidebar-fg)] transition-colors duration-300"
+								className="anim-fade-up min-w-0 truncate text-[var(--color-sidebar-muted)] group-hover:text-[var(--color-sidebar-fg)] transition-colors duration-300"
 							>
 								<span className="tabular font-mono text-[var(--color-sidebar-fg)] mr-1">
 									{status.enabled}
@@ -1715,34 +1278,17 @@ function Footer({
 						) : (
 							<span
 								key="no-adapters"
-								className="anim-fade-up text-[var(--color-sidebar-muted)] group-hover:text-[var(--color-sidebar-fg)] transition-colors duration-300"
+								className="anim-fade-up min-w-0 truncate text-[var(--color-sidebar-muted)] group-hover:text-[var(--color-sidebar-fg)] transition-colors duration-300"
 							>
 								{t("noAdaptersShort", lang)}
 							</span>
 						)}
 						<ChevronRight
 							size={9}
-							className="opacity-0 -translate-x-1 group-hover:opacity-60 group-hover:translate-x-0 transition-all duration-200 text-[var(--color-sidebar-muted)]"
+							className="flex-shrink-0 opacity-0 -translate-x-1 group-hover:opacity-60 group-hover:translate-x-0 transition-all duration-200 text-[var(--color-sidebar-muted)]"
 						/>
 					</button>
 				</div>
-				<ThemeToggle />
-				<button
-					type="button"
-					onClick={() => setLang(lang === "zh" ? "en" : "zh")}
-					title={lang === "zh" ? "Switch to English" : "切换到中文"}
-					className="press-down px-1.5 py-1 text-[10.5px] font-mono rounded-sm text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:bg-[var(--color-sidebar-hover)] transition-all duration-150"
-				>
-					{lang === "zh" ? "中" : "EN"}
-				</button>
-				<button
-					type="button"
-					onClick={onOpenAdapters}
-					title={t("manageAdapters", lang)}
-					className="press-down p-1.5 hover:bg-[var(--color-sidebar-hover)] rounded-sm text-[var(--color-sidebar-muted)] hover:text-[var(--color-sidebar-fg)] hover:rotate-45 transition-all duration-300"
-				>
-					<Settings size={13} />
-				</button>
 			</div>
 		</footer>
 	);

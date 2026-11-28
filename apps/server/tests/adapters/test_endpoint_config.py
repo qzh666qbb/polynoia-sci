@@ -61,6 +61,7 @@ def test_api_key_is_redacted_from_api_model_but_persisted_for_storage():
         "docs": None,
         "adapter_id": None,
         "model": None,
+        "cheap_model": None,
         "api_base_url": "https://api.example/v1",
         "api_key": "secret",
     }

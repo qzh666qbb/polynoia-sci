@@ -22,6 +22,7 @@ import type {
 	Message,
 	MessagePayload,
 	Provider,
+	ScienceOutput,
 	Server,
 	TasksPayload,
 	WebPayload,
@@ -285,7 +286,19 @@ type Store = {
 	// Active selection
 	activeWorkspaceId: string | null;
 	activeConvId: string | null;
-	view: "inbox" | "marketplace" | "archive" | "chat" | "quality" | "contacts" | "literature" | "lineage" | "runs" | "repro" | "trace";
+	view:
+		| "inbox"
+		| "marketplace"
+		| "archive"
+		| "chat"
+		| "quality"
+		| "contacts"
+		| "literature"
+		| "lineage"
+		| "runs"
+		| "repro"
+		| "trace"
+		| "governance";
 
 	/** Deep-link target from chat literature-hits cards: open the library
 	 * focused on this paper + PDF page. Consumed and cleared by LiteratureView. */
@@ -298,10 +311,14 @@ type Store = {
 	 * re-fetch never re-triggers the count-up animation. */
 	scienceOutputs: Map<string, import("./lib/types").ScienceOutput>;
 	/** Idempotent publish; returns true only when the output actually changed. */
-	publishScienceOutput: (output: import("./lib/types").ScienceOutput) => boolean;
+	publishScienceOutput: (
+		output: import("./lib/types").ScienceOutput,
+	) => boolean;
 	/** Batch publish with per-output isolation: one malformed output never
 	 *  aborts the rest of the batch (subscriber/publisher exception isolation). */
-	publishScienceOutputs: (outputs: import("./lib/types").ScienceOutput[]) => void;
+	publishScienceOutputs: (
+		outputs: import("./lib/types").ScienceOutput[],
+	) => void;
 
 	// i18n
 	lang: import("./lib/i18n").Lang;
@@ -345,11 +362,16 @@ type Store = {
 	setOpenCodeFile: (f: { path: string; content: string } | null) => void;
 
 	/** Left sidebar fully collapsed (VS Code Cmd+B style). Persisted to
-	 * localStorage so it survives reloads. When true, App renders no sidebar
-	 * and the chat header shows an "expand" affordance. */
+	 * localStorage so it survives reloads. When true the panel hides entirely
+	 * and the activity rail carries the expand affordance. */
 	sidebarCollapsed: boolean;
 	setSidebarCollapsed: (v: boolean) => void;
 	toggleSidebar: () => void;
+
+	/** Adapter manager (OnboardingModal) open flag — global so the activity
+	 * rail's gear can open it from any view, even with the sidebar hidden. */
+	adapterManagerOpen: boolean;
+	setAdapterManagerOpen: (v: boolean) => void;
 
 	// Actions
 	setSeed: (s: {
@@ -380,7 +402,8 @@ type Store = {
 			| "lineage"
 			| "runs"
 			| "repro"
-			| "trace",
+			| "trace"
+			| "governance",
 	) => void;
 	openLiteratureAt: (id: string, page?: number) => void;
 	clearLiteratureFocus: () => void;
@@ -1009,6 +1032,10 @@ export const useStore = create<Store>((set, get) => ({
 		}
 		set({ sidebarCollapsed: next });
 	},
+
+	// Adapter manager modal — global (rail gear opens it from any view).
+	adapterManagerOpen: false,
+	setAdapterManagerOpen: (v) => set({ adapterManagerOpen: v }),
 
 	rightDrawer: { kind: null },
 	openAgentDetail: (agentId) =>
@@ -1848,8 +1875,12 @@ export const useStore = create<Store>((set, get) => ({
 			// message: publish it to the per-source bus (idempotent by hash) and
 			// return without touching the conversation timeline.
 			if (action.cardKind === "science-output") {
-				const out = action.payload as unknown as import("./lib/types").ScienceOutput;
-				if (out && typeof out.source_id === "string" && Array.isArray(out.metrics)) {
+				const out = action.payload as unknown as ScienceOutput;
+				if (
+					out &&
+					typeof out.source_id === "string" &&
+					Array.isArray(out.metrics)
+				) {
 					get().publishScienceOutput(out);
 				}
 				return;

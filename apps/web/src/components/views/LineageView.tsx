@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { ScienceOutputStrip } from "../ScienceOutputStrip";
+import { ScopeChip } from "../ScopeChip";
 import { api } from "../../lib/api";
 import { type Lang, type TKey, t } from "../../lib/i18n";
 import type {
@@ -35,6 +36,7 @@ import type {
 	LineageRunSource,
 	LineageRunStatus,
 } from "../../lib/types";
+import { useScienceScope } from "../../lib/useScienceScope";
 import { useStore } from "../../store";
 
 const SOURCE_KEY: Record<LineageRunSource, TKey> = {
@@ -188,8 +190,6 @@ function computeLayout(graph: LineageGraph | null): {
 
 export function LineageView() {
 	const lang = useStore((s) => s.lang);
-	const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
-	const workspaces = useStore((s) => s.workspaces);
 	const publishScienceOutputs = useStore((s) => s.publishScienceOutputs);
 
 	const [graph, setGraph] = useState<LineageGraph | null>(null);
@@ -205,20 +205,19 @@ export function LineageView() {
 	const [impact, setImpact] = useState<LineageImpact | null>(null);
 	const [impactLoading, setImpactLoading] = useState(false);
 
-	// Lineage is strictly per-workspace: the ledger is keyed by scope_id and run_ids
-	// can collide across projects, so there is no safe global aggregate. Always scope
-	// to the active workspace (a workspace-less solo conv scopes by conv_id server-side).
-	const wsId = activeWorkspaceId;
-	const wsName = workspaces.find((w) => w.id === activeWorkspaceId)?.name;
+	// Lineage is strictly per-scope: the ledger is keyed by scope_id and run_ids
+	// can collide across projects, so there is no safe global aggregate. Scope to
+	// the active workspace, falling back to the solo conversation's own id.
+	const { wsId, convId, params } = useScienceScope();
 
 	const reload = useCallback(async () => {
 		setLoading(true);
 		setErr(null);
 		try {
 			const [g, r, so] = await Promise.all([
-				api.getLineage({ workspaceId: wsId }),
-				api.listLineageRuns({ workspaceId: wsId }),
-				api.scienceOutput({ workspaceId: wsId, lang }),
+				api.getLineage(params),
+				api.listLineageRuns(params),
+				api.scienceOutput({ ...params, lang }),
 			]);
 			setGraph(g);
 			setRuns(r.runs);
@@ -230,7 +229,7 @@ export function LineageView() {
 		} finally {
 			setLoading(false);
 		}
-	}, [wsId, lang, publishScienceOutputs]);
+	}, [params, lang, publishScienceOutputs]);
 
 	useEffect(() => {
 		void reload();
@@ -247,7 +246,7 @@ export function LineageView() {
 		const depth =
 			trimmed === "" ? undefined : Math.max(1, Number.parseInt(trimmed, 10) || 1);
 		api
-			.getLineageImpact(selectedId, { workspaceId: wsId, direction, maxDepth: depth })
+			.getLineageImpact(selectedId, { ...params, direction, maxDepth: depth })
 			.then((r) => {
 				if (!cancelled) setImpact(r);
 			})
@@ -260,7 +259,7 @@ export function LineageView() {
 		return () => {
 			cancelled = true;
 		};
-	}, [selectedId, direction, maxDepth, wsId]);
+	}, [selectedId, direction, maxDepth, params]);
 
 	const layout = useMemo(() => computeLayout(graph), [graph]);
 	const impactEdgeSet = useMemo(
@@ -298,14 +297,14 @@ export function LineageView() {
 					</button>
 					<button
 						type="button"
-						onClick={() => api.exportLineage("json", { workspaceId: wsId })}
+						onClick={() => api.exportLineage("json", params)}
 						className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] border border-[var(--color-line)] text-[var(--color-fg-2)] hover:bg-[var(--color-surface-2)] transition-colors"
 					>
 						<Download size={13} /> {t("lineageExportJson", lang)}
 					</button>
 					<button
 						type="button"
-						onClick={() => api.exportLineage("graphml", { workspaceId: wsId })}
+						onClick={() => api.exportLineage("graphml", params)}
 						className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] border border-[var(--color-line)] text-[var(--color-fg-2)] hover:bg-[var(--color-surface-2)] transition-colors"
 					>
 						<Download size={13} /> {t("lineageExportGraphml", lang)}
@@ -328,11 +327,7 @@ export function LineageView() {
 							},
 						]}
 					/>
-					<span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-2)] text-[12px] text-[var(--color-fg-2)] max-w-[220px]">
-						<span className="truncate">
-							{wsName ?? t("lineageNoWorkspaceShort", lang)}
-						</span>
-					</span>
+					<ScopeChip />
 				</div>
 			</div>
 
@@ -365,7 +360,7 @@ export function LineageView() {
 									<GitBranch size={24} className="text-[var(--color-fg-4)]" />
 								</div>
 								<div className="text-[13px] text-[var(--color-fg-3)]">
-									{wsId ? t("lineageEmpty", lang) : t("lineageNoWorkspace", lang)}
+									{wsId || convId ? t("lineageEmpty", lang) : t("lineageNoWorkspace", lang)}
 								</div>
 							</div>
 						</div>

@@ -368,6 +368,14 @@
                   "description": "≤20-char UI label",
                   "type": "string"
                 },
+                "model_tier": {
+                  "description": "Optional model tier for THIS task. 'cheap' routes to the teammate's configured cheap model — use it for search / evidence summarizing / format checks. Default 'strong' (outline / writing / review). Falls back to the default model when no cheap model is set.",
+                  "enum": [
+                    "strong",
+                    "cheap"
+                  ],
+                  "type": "string"
+                },
                 "note": {
                   "description": "Complete self-contained prompt, PLAIN PROSE. Describe shapes in words (from/to/amount: int) — do NOT embed {\"...\"} JSON literals; the quotes break this call.",
                   "type": "string"
@@ -392,7 +400,7 @@
         ],
         "type": "object"
       },
-      "sha256": "sha256:bf88b6a1f3a83b46f8f74b7bea29f861be4738391557f3e1939d56186b4b6263"
+      "sha256": "sha256:df57205dfe79d8fcc048b5523a48a1edc08ad54c58b0e53ba24d4bfe0ae6d40f"
     },
     {
       "name": "edit",
@@ -3788,6 +3796,6 @@
     }
   ],
   "schema": "polynoia.contracts/v1",
-  "sha256": "sha256:d15805d4eee2df87f10acd18996f55f7ea60822dfa7ce29de69d225eb42b3526",
-  "version": 1
+  "sha256": "sha256:f182bbe4280876c2e8cab7da800949bade36a9d6bdb0ceb82c931f9906a75f0a",
+  "version": 2
 }

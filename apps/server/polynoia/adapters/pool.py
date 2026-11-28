@@ -82,6 +82,21 @@ _GRANTED_ACCESS_BANNER = """
 用户已**批准**你访问一个项目,并已把该项目的工作区挂载到本对话。你现在对**该项目**有完整的读写 + 执行能力(read / write / edit / bash 等),可以正常在项目里干活、提交产物。和在项目里一样守纪律:写文件走 `mcp__polynoia__write`,声称跑通前真用 bash 跑。"""
 
 
+def resolve_model_tier(setup: Any, requested_tier: str) -> tuple[str | None, str, bool]:
+    """Tiered model routing (Robin-style): (effective_model, effective_tier, fallback).
+
+    ``cheap`` requires the contact's ``setup.cheap_model`` (same adapter/endpoint,
+    so the wire protocol never changes). Without it the request honestly falls
+    back to the default model — ``fallback=True`` lets the caller surface that
+    instead of pretending the turn ran cheap.
+    """
+    tier = "cheap" if str(requested_tier or "").strip().lower() == "cheap" else "strong"
+    cheap = str(getattr(setup, "cheap_model", None) or "").strip()
+    if tier == "cheap" and cheap:
+        return cheap, "cheap", False
+    return getattr(setup, "model", None), "strong", tier == "cheap"
+
+
 def _ensure_base_adapters() -> dict[str, Adapter]:
     """Lazy-init base adapter instances. One per CLI, shared across all contacts."""
     if not _BASE_ADAPTERS:
@@ -241,12 +256,16 @@ class AdapterPool:
         conv_id: str,
         *,
         exclude_message_id: str | None = None,
+        model_tier: str = "strong",
     ) -> AdapterSession | None:
         """Get-or-create a session for (agent, conv).
 
         Reads the AgentRow from DB on cache miss, resolves
         ``setup.adapter_id`` → base adapter, and spawns a session with the
-        contact's ``setup.model`` + ``system_prompt``.
+        contact's tier-resolved model + ``system_prompt``. ``model_tier``
+        ("strong" / "cheap") selects the contact's cheap_model when configured;
+        a tier change respawns an idle session (same invalidation semantics as
+        a model change) and applies to the NEXT turn of a busy one.
 
         Returns None if:
             - agent doesn't exist in DB
@@ -256,6 +275,9 @@ class AdapterPool:
         Sandbox-per-conv:multiple agents in the same conv share one cwd.
         """
         key = (agent_id, conv_id)
+        requested_tier = (
+            "cheap" if str(model_tier or "").strip().lower() == "cheap" else "strong"
+        )
         self._ensure_reaper()
         async with self._lock:
             sess = self._sessions.get(key)
@@ -293,6 +315,21 @@ class AdapterPool:
                     with contextlib.suppress(Exception):
                         await sess.close()
                     sess = None
+            if sess is not None and (
+                getattr(sess, "polynoia_model_tier", "strong") != requested_tier
+            ):
+                if bool(getattr(sess, "is_busy", False)):
+                    # A tier switch cannot interrupt a live turn; it applies to
+                    # the next turn (the dispatch drain serializes per agent).
+                    self._last_used[key] = time.monotonic()
+                    return sess
+                self._sessions.pop(key, None)
+                self._last_used.pop(key, None)
+                self._delivered_conv_seq.pop(key, None)
+                self._invalidate_after_turn.discard(key)
+                with contextlib.suppress(Exception):
+                    await sess.close()
+                sess = None
             if sess is not None:
                 self._last_used[key] = time.monotonic()  # refresh: keep active conv warm
                 return sess
@@ -335,6 +372,10 @@ class AdapterPool:
 
             endpoint_env = resolve_endpoint(agent.setup.adapter_id, agent.setup).as_env(
                 agent.setup.adapter_id
+            )
+
+            effective_model, effective_tier, _tier_fallback = resolve_model_tier(
+                agent.setup, requested_tier
             )
 
             # The conv's DESIGNATED orchestrator is self-enabling: force its
@@ -427,7 +468,8 @@ class AdapterPool:
                 json.dumps(
                     {
                         "adapter_id": agent.setup.adapter_id,
-                        "model": agent.setup.model,
+                        "model": effective_model,
+                        "model_tier": effective_tier,
                         "workspace_id": ws_id,
                         "tool_role": effective_role,
                         "system_prompt": agent.system_prompt,
@@ -508,7 +550,7 @@ class AdapterPool:
                             conv_id=conv_id,
                             agent_id=agent_id,
                             adapter_id=agent.setup.adapter_id or "",
-                            model=agent.setup.model,
+                            model=effective_model,
                             workspace_id=ws_id,
                             acp_session_id=acp_session_id,
                             fingerprint=fingerprint,
@@ -534,7 +576,7 @@ class AdapterPool:
 
             session_kwargs = {
                 "conv_id": conv_id,
-                "model": agent.setup.model,
+                "model": effective_model,
                 "env": endpoint_env,
                 "system_prompt": system_prompt,
                 "allowed_tools": allowed,
@@ -558,6 +600,11 @@ class AdapterPool:
             else:
                 new_sess = await base.start_session(**session_kwargs)
 
+            # Stamp the REQUESTED tier (not the resolved one): a cheap request
+            # that fell back must not respawn-loop on every subsequent cheap
+            # dispatch. Configuring cheap_model goes through PATCH, which
+            # invalidates sessions anyway.
+            new_sess.polynoia_model_tier = requested_tier
             self._sessions[key] = new_sess
             self._last_used[key] = time.monotonic()
             self._delivered_conv_seq[key] = delivered_seq

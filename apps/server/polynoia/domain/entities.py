@@ -52,6 +52,11 @@ class AgentSetup(BaseModel):
     docs: str | None = None
     adapter_id: str | None = None  # claudeCode / codex / opencoder
     model: str | None = None  # backend model id, e.g. "claude-sonnet-4"
+    # Optional cheap-tier model for tiered routing (Robin-style). Must be served
+    # by the SAME adapter/endpoint as ``model`` — the tier never switches wire
+    # protocol. A dispatch with model_tier="cheap" uses this when set; otherwise
+    # it honestly falls back to ``model`` (never silently pretends to be cheap).
+    cheap_model: str | None = None
     # A contact's credential is deliberately excluded from every API model
     # serialization.  The storage repository persists it explicitly; callers
     # can replace it, but can never read it back through a contact response.
@@ -213,6 +218,7 @@ class Literature(BaseModel):
     status: Literal["unread", "reading", "read", "included", "excluded"] = "unread"
     pdf_path: str | None = None
     text_path: str | None = None
+    parse_stats: dict | None = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -232,6 +238,8 @@ class LiteratureChunk(BaseModel):
     chunk_index: int
     page: int | None = None
     content: str
+    kind: str = "text"  # text | ocr | figure | table
+    asset_path: str | None = None
     embedding: bytes | None = Field(default=None, exclude=True)
     created_at: datetime = Field(default_factory=datetime.utcnow)
 

@@ -22,6 +22,7 @@ _UPDATABLE = {
     "pdf_path",
     "text_path",
     "workspace_id",
+    "parse_stats",
 }
 
 
@@ -41,6 +42,7 @@ def _lit_from_row(r: LiteratureRow) -> Literature:
         status=r.status,
         pdf_path=r.pdf_path,
         text_path=r.text_path,
+        parse_stats=dict(r.parse_stats) if r.parse_stats else None,
         created_at=r.created_at,
         updated_at=r.updated_at,
     )
@@ -97,6 +99,7 @@ async def create_literature(session: AsyncSession, lit: Literature) -> Literatur
             status=lit.status,
             pdf_path=lit.pdf_path,
             text_path=lit.text_path,
+            parse_stats=lit.parse_stats,
         )
     )
     await session.flush()
@@ -137,6 +140,8 @@ def _chunk_from_row(r: LiteratureChunkRow) -> LiteratureChunk:
         chunk_index=r.chunk_index,
         page=r.page,
         content=r.content,
+        kind=r.kind,
+        asset_path=r.asset_path,
         embedding=r.embedding,
         created_at=r.created_at,
     )
@@ -155,6 +160,8 @@ async def replace_chunks(session: AsyncSession, lit_id: str, chunks: list[dict])
                 chunk_index=c["chunk_index"],
                 page=c.get("page"),
                 content=c["content"],
+                kind=c.get("kind", "text"),
+                asset_path=c.get("asset_path"),
             )
         )
     await session.flush()

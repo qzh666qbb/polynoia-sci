@@ -244,7 +244,9 @@ async def test_retry_turn_is_distinct_from_user_message(ws_env, monkeypatch) -> 
         await asyncio.wait_for(handler, timeout=2.0)
 
 
-async def _seed_adapter_agent(sessions, conv_id: str) -> str:
+async def _seed_adapter_agent(
+    sessions, conv_id: str, *, adapter_id: str = "claudeCode"
+) -> str:
     agent_id = new_ulid()
     agent = Agent(
         id=agent_id,
@@ -254,7 +256,7 @@ async def _seed_adapter_agent(sessions, conv_id: str) -> str:
         initials="IA",
         color="#000000",
         bg="#ffffff",
-        setup=AgentSetup(adapter_id="claudeCode", model="test-model"),
+        setup=AgentSetup(adapter_id=adapter_id, model="test-model"),
     )
     async with sessions() as db:
         await storage_repo.upsert_agent(db, agent)
@@ -336,11 +338,12 @@ async def _install_turn_test_runtime(monkeypatch, session: Any) -> _TurnTestPool
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("adapter_id", ["claudeCode", "apiBridge"])
 async def test_clean_turn_keeps_live_projection_until_final_text_is_durable(
-    ws_env, monkeypatch
+    ws_env, monkeypatch, adapter_id: str
 ) -> None:
     conv_id, sessions = ws_env
-    agent_id = await _seed_adapter_agent(sessions, conv_id)
+    agent_id = await _seed_adapter_agent(sessions, conv_id, adapter_id=adapter_id)
     session = _TextTurnSession("persist-before-idle")
     await _install_turn_test_runtime(monkeypatch, session)
 
@@ -367,6 +370,7 @@ async def test_clean_turn_keeps_live_projection_until_final_text_is_durable(
         )
         await asyncio.wait_for(persist_entered.wait(), timeout=2.0)
         await _eventually(lambda: bool(_chunks(ws, "text-delta")))
+        assert session.send_calls == 1
 
         # The adapter stream has ended and final persistence is deliberately
         # blocked.  Refresh must still receive both active phase and accumulated

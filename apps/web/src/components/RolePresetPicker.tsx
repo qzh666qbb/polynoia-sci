@@ -8,7 +8,7 @@
  * ConvRolesModal renders one picker PER member, so per-instance fetches would
  * storm the API.
  */
-import { Library } from "lucide-react";
+import { ChevronDown, Library } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
@@ -136,7 +136,11 @@ export function RolePresetPicker({
 				title={t("pickRolePreset", lang)}
 				className="px-2 py-1 rounded border border-[var(--color-line-strong)] text-[var(--color-fg-2)] hover:bg-[var(--color-surface-2)] inline-flex items-center gap-1 text-[11px] whitespace-nowrap flex-shrink-0"
 			>
-				<Library size={12} /> {label ?? t("roleLibrary", lang)}
+				<Library size={12} className="flex-shrink-0" /> {label ?? t("roleLibrary", lang)}
+				<ChevronDown
+					size={11}
+					className={`flex-shrink-0 opacity-70 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+				/>
 			</button>
 			{open &&
 				pos &&

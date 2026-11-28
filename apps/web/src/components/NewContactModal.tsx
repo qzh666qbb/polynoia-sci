@@ -95,6 +95,9 @@ export function NewContactModal({
 	);
 	const [model, setModel] = useState<string>(editing?.setup?.model ?? "");
 	const [customModel, setCustomModel] = useState(editing?.setup?.model ?? "");
+	const [cheapModel, setCheapModel] = useState(
+		editing?.setup?.cheap_model ?? "",
+	);
 	const [apiKey, setApiKey] = useState("");
 	const [apiBaseUrl, setApiBaseUrl] = useState(
 		editing?.setup?.api_base_url ?? "",
@@ -332,6 +335,7 @@ export function NewContactModal({
 				await api.updateContact(editing.id, {
 					name: name.trim(),
 					model: finalModel,
+					cheap_model: cheapModel.trim() || null,
 					system_prompt: systemPrompt.trim(),
 					tagline: tagline.trim(),
 					color,
@@ -348,6 +352,7 @@ export function NewContactModal({
 					adapter_id: adapterId,
 					name: name.trim(),
 					model: finalModel,
+					cheap_model: cheapModel.trim() || undefined,
 					system_prompt: systemPrompt.trim() || undefined,
 					tagline: tagline.trim() || undefined,
 					color,
@@ -508,6 +513,21 @@ export function NewContactModal({
 											{adapterChoice.model_hint}
 										</div>
 									)}
+								</div>
+							</Field>
+
+							<Field label={t("cheapModel", lang)}>
+								<div className="space-y-2">
+									<input
+										type="text"
+										value={cheapModel}
+										onChange={(e) => setCheapModel(e.target.value)}
+										placeholder={t("customModelId", lang)}
+										className="w-full text-[13px] px-3 py-2 rounded border border-[var(--color-line-strong)] bg-[var(--color-bg)] text-[var(--color-fg)] placeholder:text-[var(--color-fg-3)] font-mono outline-none focus:border-[var(--color-accent)]"
+									/>
+									<div className="text-[10.5px] text-[var(--color-fg-3)] leading-relaxed">
+										{t("cheapModelHint", lang)}
+									</div>
 								</div>
 							</Field>
 

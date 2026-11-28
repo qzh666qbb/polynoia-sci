@@ -535,6 +535,8 @@ class LiteratureRow(Base):
     status: Mapped[str] = mapped_column(String(16), default="unread", nullable=False, index=True)
     pdf_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     text_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    # {ocr_pages, figures, tables} from the last multimodal parse (spec 09 §9.5).
+    parse_stats: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=_utcnow, onupdate=_utcnow, nullable=False
@@ -560,6 +562,10 @@ class LiteratureChunkRow(Base):
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    # text | ocr | figure | table — provenance of the passage (spec 09 §9.4).
+    # Old rows default to "text"; figure/table chunks point at an on-disk asset.
+    kind: Mapped[str] = mapped_column(String(16), default="text", nullable=False)
+    asset_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 

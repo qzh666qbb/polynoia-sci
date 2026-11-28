@@ -94,6 +94,43 @@ describe("LiteratureHitsCard", () => {
 	});
 });
 
+describe("LiteratureHitsCard multimodal (spec 09 §9.4/§9.5)", () => {
+	it("shows a figure badge, inline thumbnail and caption caveat", () => {
+		const html = renderToStaticMarkup(
+			<LiteratureHitsCard
+				hits={[
+					{ ...hit, kind: "figure", asset_path: "lit1/fig-1.png", content: "[图 1] 模型解读" },
+				]}
+			/>,
+		);
+		expect(html).toContain("图");
+		expect(html).toContain("<img");
+		expect(html).toContain("/api/literature/lit1/assets/fig-1.png");
+		expect(html).toContain("模型生成解读");
+	});
+
+	it("shows an OCR badge for scanned-page chunks", () => {
+		const html = renderToStaticMarkup(
+			<LiteratureHitsCard hits={[{ ...hit, kind: "ocr" }]} />,
+		);
+		expect(html).toContain("OCR");
+	});
+
+	it("shows a table badge and caption caveat for table chunks", () => {
+		const html = renderToStaticMarkup(
+			<LiteratureHitsCard hits={[{ ...hit, kind: "table", asset_path: "lit1/tbl-1.md" }]} />,
+		);
+		expect(html).toContain("表");
+		expect(html).toContain("模型生成解读");
+	});
+
+	it("renders no provenance badge or thumbnail for plain text hits", () => {
+		const html = renderToStaticMarkup(<LiteratureHitsCard hits={[hit]} />);
+		expect(html).not.toContain("<img");
+		expect(html).not.toContain("模型生成解读");
+	});
+});
+
 describe("literature deep link (store)", () => {
 	it("openLiteratureAt switches view and sets focus; clear resets it", () => {
 		useStore.getState().openLiteratureAt("lit1", 2);

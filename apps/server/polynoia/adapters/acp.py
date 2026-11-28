@@ -493,6 +493,20 @@ def _explicit_polynoia_mcp_call_id(update: dict[str, Any]) -> str | None:
     return None
 
 
+def _media_capability(agent_capabilities: dict[str, Any], kind: str) -> bool:
+    """Whether to send ``image``/``audio`` content blocks to the agent.
+
+    Capability negotiation (spec 09 §9.6⑦): an agent that advertises
+    ``promptCapabilities`` is respected — an explicit False degrades media to an
+    honest placeholder. Agents that omit the field keep the legacy behavior
+    (media sent unconditionally) so working agents don't regress (§9.7⑥).
+    """
+    caps = agent_capabilities.get("promptCapabilities")
+    if not isinstance(caps, dict):
+        return True
+    return bool(caps.get(kind))
+
+
 def _mcp_only_policy_violation(
     notification: dict[str, Any],
     *,
@@ -1931,26 +1945,47 @@ class GenericAcpSession:
                     yield item
 
             prompt_blocks: list[Any] = [TextContentBlock(type="text", text=prompt_text)]
+            # Capability negotiation (spec 09 §9.6⑦): respect an agent's declared
+            # promptCapabilities; unadvertised agents keep the legacy send path.
+            image_ok = _media_capability(self._agent_capabilities, "image")
+            audio_ok = _media_capability(self._agent_capabilities, "audio")
             for attachment in attachments or []:
                 media_type = str(attachment.get("media_type") or "")
                 data = attachment.get("data")
+                name = str(attachment.get("name") or "attachment")
                 if isinstance(data, str) and data and media_type.startswith("image/"):
-                    prompt_blocks.append(
-                        ImageContentBlock(
-                            type="image",
-                            data=data,
-                            mimeType=media_type,
+                    if image_ok:
+                        prompt_blocks.append(
+                            ImageContentBlock(
+                                type="image",
+                                data=data,
+                                mimeType=media_type,
+                            )
                         )
-                    )
+                    else:
+                        prompt_blocks.append(
+                            TextContentBlock(
+                                type="text",
+                                text=f"[图片: {name} · {media_type}（模型不支持图片输入，已降级为占位）]",
+                            )
+                        )
                     continue
                 if isinstance(data, str) and data and media_type.startswith("audio/"):
-                    prompt_blocks.append(
-                        AudioContentBlock(
-                            type="audio",
-                            data=data,
-                            mimeType=media_type,
+                    if audio_ok:
+                        prompt_blocks.append(
+                            AudioContentBlock(
+                                type="audio",
+                                data=data,
+                                mimeType=media_type,
+                            )
                         )
-                    )
+                    else:
+                        prompt_blocks.append(
+                            TextContentBlock(
+                                type="text",
+                                text=f"[音频: {name} · {media_type}（模型不支持音频输入，已降级为占位）]",
+                            )
+                        )
                     continue
                 uri = attachment.get("url") or attachment.get("src")
                 if isinstance(uri, str) and uri:
@@ -1958,7 +1993,7 @@ class GenericAcpSession:
                         ResourceContentBlock(
                             type="resource_link",
                             uri=uri,
-                            name=str(attachment.get("name") or "attachment"),
+                            name=name,
                             mimeType=media_type or None,
                             size=attachment.get("size_bytes"),
                         )

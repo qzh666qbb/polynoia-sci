@@ -168,6 +168,8 @@ async def search(
                 "page": c.page,
                 "chunk_index": c.chunk_index,
                 "content": c.content,
+                "kind": c.kind,
+                "asset_path": c.asset_path,
             }
         )
     return results

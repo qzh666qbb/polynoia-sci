@@ -8,11 +8,13 @@ omitted or empty.
 from __future__ import annotations
 
 import asyncio
+import re
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from polynoia.research import citations, external_search, indexer
+from polynoia.research import citations, external_search, figures, indexer, ocr
 from polynoia.research.embeddings import (
     LOCAL_MODELS,
     EmbeddingConfig,
@@ -36,6 +38,17 @@ from polynoia.storage import repo as storage_repo
 from polynoia.storage.db import SessionLocal
 
 router = APIRouter()
+
+
+def _checked_base_url(raw: str) -> str:
+    url = raw.strip()
+    if url:
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise HTTPException(
+                status_code=400, detail="Base URL 必须是合法的 http(s) 地址"
+            )
+    return url
 
 
 def _config_view(cfg: EmbeddingConfig) -> dict:
@@ -75,7 +88,7 @@ async def put_embedding_config(body: EmbeddingConfigUpdate):
         if body.local_model:
             cfg.local_model = body.local_model
         if body.api_base_url is not None:
-            cfg.api_base_url = body.api_base_url.strip()
+            cfg.api_base_url = _checked_base_url(body.api_base_url)
         if body.api_model is not None:
             cfg.api_model = body.api_model.strip()
         if body.api_key:
@@ -97,7 +110,7 @@ async def test_embedding_config(body: EmbeddingConfigUpdate | None = None):
         if body.local_model:
             cfg.local_model = body.local_model
         if body.api_base_url is not None:
-            cfg.api_base_url = body.api_base_url.strip()
+            cfg.api_base_url = _checked_base_url(body.api_base_url)
         if body.api_model is not None:
             cfg.api_model = body.api_model.strip()
         if body.api_key:
@@ -196,7 +209,7 @@ async def put_evidence_config(body: EvidenceConfigUpdate):
     async with SessionLocal() as db:
         cfg = await load_evidence_config(db)
         if body.api_base_url is not None:
-            cfg.api_base_url = body.api_base_url.strip()
+            cfg.api_base_url = _checked_base_url(body.api_base_url)
         if body.api_model is not None:
             cfg.api_model = body.api_model.strip()
         if body.api_key:
@@ -215,7 +228,7 @@ async def test_evidence_config(body: EvidenceConfigUpdate | None = None):
         cfg = await load_evidence_config(db)
     if body is not None:
         if body.api_base_url is not None:
-            cfg.api_base_url = body.api_base_url.strip()
+            cfg.api_base_url = _checked_base_url(body.api_base_url)
         if body.api_model is not None:
             cfg.api_model = body.api_model.strip()
         if body.api_key:
@@ -225,6 +238,118 @@ async def test_evidence_config(body: EvidenceConfigUpdate | None = None):
     try:
         await asyncio.to_thread(probe, cfg)
     except EvidenceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "model": cfg.api_model}
+
+
+# ── OCR config (spec 09 §9.5) ────────────────────────────────────────
+
+
+def _ocr_config_view(cfg: ocr.OcrConfig) -> dict:
+    return {"mode": cfg.mode, "local_available": ocr.local_available()}
+
+
+class OcrConfigUpdate(BaseModel):
+    mode: str = "off"
+
+
+@router.get("/api/research/ocr-config")
+async def get_ocr_config():
+    async with SessionLocal() as db:
+        cfg = await ocr.load_ocr_config(db)
+    return _ocr_config_view(cfg)
+
+
+@router.put("/api/research/ocr-config")
+async def put_ocr_config(body: OcrConfigUpdate):
+    if body.mode not in {"off", "local", "vision"}:
+        raise HTTPException(status_code=400, detail="mode 必须是 off/local/vision")
+    async with SessionLocal() as db:
+        cfg = await ocr.load_ocr_config(db)
+        cfg.mode = body.mode
+        await ocr.save_ocr_config(db, cfg)
+        await db.commit()
+    return _ocr_config_view(cfg)
+
+
+@router.post("/api/research/ocr-config/test")
+async def test_ocr_config():
+    async with SessionLocal() as db:
+        cfg = await ocr.load_ocr_config(db)
+    if cfg.mode == "off":
+        raise HTTPException(status_code=400, detail="OCR 未启用")
+    if cfg.mode == "local":
+        try:
+            return await asyncio.to_thread(ocr.probe)
+        except ocr.OcrError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    async with SessionLocal() as db:
+        vcfg = await figures.load_vision_config(db)
+    if not vcfg.enabled:
+        raise HTTPException(status_code=400, detail="vision 模式需要先配置视觉模型")
+    try:
+        await asyncio.to_thread(figures.probe, vcfg)
+    except figures.VisionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "mode": "vision"}
+
+
+# ── Vision config (spec 09 §9.5; independent from evidence-config) ───
+
+
+def _vision_config_view(cfg: figures.VisionConfig) -> dict:
+    return {
+        "api_base_url": cfg.api_base_url,
+        "api_model": cfg.api_model,
+        "has_api_key": bool(cfg.api_key),
+        "enabled": cfg.enabled,
+    }
+
+
+class VisionConfigUpdate(BaseModel):
+    api_base_url: str | None = None
+    api_model: str | None = None
+    api_key: str | None = None  # empty/omitted → keep stored key
+
+
+@router.get("/api/research/vision-config")
+async def get_vision_config():
+    async with SessionLocal() as db:
+        cfg = await figures.load_vision_config(db)
+    return _vision_config_view(cfg)
+
+
+@router.put("/api/research/vision-config")
+async def put_vision_config(body: VisionConfigUpdate):
+    async with SessionLocal() as db:
+        cfg = await figures.load_vision_config(db)
+        if body.api_base_url is not None:
+            cfg.api_base_url = _checked_base_url(body.api_base_url)
+        if body.api_model is not None:
+            cfg.api_model = body.api_model.strip()
+        if body.api_key:
+            cfg.api_key = body.api_key.strip()
+        await figures.save_vision_config(db, cfg)
+        await db.commit()
+    return _vision_config_view(cfg)
+
+
+@router.post("/api/research/vision-config/test")
+async def test_vision_config(body: VisionConfigUpdate | None = None):
+    async with SessionLocal() as db:
+        cfg = await figures.load_vision_config(db)
+    if body is not None:
+        if body.api_base_url is not None:
+            cfg.api_base_url = _checked_base_url(body.api_base_url)
+        if body.api_model is not None:
+            cfg.api_model = body.api_model.strip()
+        if body.api_key:
+            cfg.api_key = body.api_key.strip()
+    if not cfg.enabled:
+        raise HTTPException(status_code=400, detail="请先填写 Base URL 和模型名")
+    try:
+        await asyncio.to_thread(figures.probe, cfg)
+    except figures.VisionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": True, "model": cfg.api_model}
 
@@ -265,7 +390,12 @@ async def put_citation_config(body: CitationConfigUpdate):
         if body.s2_api_key:
             raw["s2_api_key"] = body.s2_api_key.strip()
         if body.crossref_mailto is not None:
-            raw["crossref_mailto"] = body.crossref_mailto.strip()
+            mailto = body.crossref_mailto.strip()
+            if mailto and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", mailto):
+                raise HTTPException(
+                    status_code=400, detail="Crossref mailto 必须是合法邮箱地址"
+                )
+            raw["crossref_mailto"] = mailto
         await storage_repo.set_research_setting(db, citations.CONFIG_KEY, raw)
         await db.commit()
         cfg = citations.CitationConfig(raw)

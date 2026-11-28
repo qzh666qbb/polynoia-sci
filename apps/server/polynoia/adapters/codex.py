@@ -71,6 +71,7 @@ Translation map → PAP:
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import logging
@@ -555,7 +556,37 @@ class CodexSession:
             return f"[SYSTEM]\n{self._system_prompt}\n\n[USER]\n{prompt}"
         return prompt
 
-    def _build_argv(self, prompt: str) -> list[str]:
+    def _stage_image_paths(self, attachments: list[dict[str, Any]] | None, turn_id: str) -> list[str]:
+        """Write base64 image attachments to sandbox files. Codex consumes image
+        paths (app-server ``localImage`` / exec ``--image``), not inline base64
+        (spec 09 §9.6⑦). Non-image attachments are ignored here."""
+        images = [
+            a
+            for a in (attachments or [])
+            if a.get("data") and str(a.get("media_type", "")).startswith("image/")
+        ]
+        if not images:
+            return []
+        staging = self._sandbox.root / ".polynoia" / "turn-images"
+        staging.mkdir(parents=True, exist_ok=True)
+        ext_by_media = {
+            "image/png": "png",
+            "image/jpeg": "jpg",
+            "image/gif": "gif",
+            "image/webp": "webp",
+        }
+        paths: list[str] = []
+        for i, a in enumerate(images):
+            media = str(a.get("media_type") or "image/png")
+            path = staging / f"{turn_id}-{i}.{ext_by_media.get(media, 'png')}"
+            try:
+                path.write_bytes(base64.b64decode(a["data"]))
+            except Exception:
+                continue
+            paths.append(str(path))
+        return paths
+
+    def _build_argv(self, prompt: str, image_paths: list[str] | None = None) -> list[str]:
         # All global ``codex exec`` flags come *before* the ``resume``
         # subcommand (clap conventional ordering). Flags also apply when
         # PROMPT-only form is used (no resume).
@@ -575,6 +606,8 @@ class CodexSession:
         # Otherwise codex uses the model from the user's own config.toml.
         if self._model:
             base += ["--model", self._model]
+        for path in image_paths or []:
+            base += ["--image", path]
         if self._thread_id is not None:
             base += ["resume", self._thread_id]
         base.append(self._maybe_prepend_system(prompt))
@@ -676,9 +709,14 @@ class CodexSession:
             try:
                 await self._ensure_appserver()
                 assert self._client is not None
+                input_items: list[dict[str, Any]] = [
+                    {"type": "text", "text": self._maybe_prepend_system(text)}
+                ]
+                for path in self._stage_image_paths(attachments, turn_id):
+                    input_items.append({"type": "localImage", "path": path})
                 params: dict[str, Any] = {
                     "threadId": self._as_thread_id,
-                    "input": [{"type": "text", "text": self._maybe_prepend_system(text)}],
+                    "input": input_items,
                     # Do not let Codex mutate the sandbox via its native
                     # commandExecution/fileChange tools. Polynoia owns all
                     # side effects through MCP (write/edit/bash/present/etc.),
@@ -747,7 +785,7 @@ class CodexSession:
         async with self._lock:
             turn_id = _new_id()
             yield TurnStartedEvent(turn_id=turn_id, task_id=task_id)
-            argv = self._build_argv(text)
+            argv = self._build_argv(text, self._stage_image_paths(attachments, turn_id))
             env = self._env()
             self._running_proc = await asyncio.create_subprocess_exec(
                 *argv,

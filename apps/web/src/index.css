@@ -1062,6 +1062,19 @@ button:disabled,
 	border-radius: inherit;
 }
 
+/* Indeterminate lane for synchronous long ops (deletion pipeline / benchmark
+   suites) whose server exposes no progress endpoint. Reuses the hairline sweep;
+   pair with a w-2/5 child inside an overflow-hidden track. */
+.anim-indeterminate {
+	animation: hairline-marquee 1.5s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+	.anim-indeterminate {
+		animation: none;
+		transform: translateX(75%);
+	}
+}
+
 /* ── Burst lane "running" state: NO animation. The breathing glow + hairline
    marquee (lane-breathe / is-checking) were removed at the user's request — a
    running lane now looks like every other lane (colored top accent + state

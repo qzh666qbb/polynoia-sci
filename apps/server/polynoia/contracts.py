@@ -42,8 +42,11 @@ from polynoia.runtime.events import payload_hash
 
 # Frozen contract identifier + version. A breaking shape change must bump the
 # version AND carry a migration note (the diff gate enforces both).
+# v2: dispatch task items gained optional model_tier ("strong"|"cheap") for
+# tiered model routing. Additive for callers (omitting it keeps prior behavior);
+# shape-hash breaking per the freeze gate, hence the bump.
 CONTRACT_SCHEMA = "polynoia.contracts/v1"
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 
 NS_TOOL = "mcp_tool"
 NS_PAYLOAD = "payload_kind"

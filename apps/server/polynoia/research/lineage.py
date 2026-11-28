@@ -279,7 +279,9 @@ def impact(
             if nxt not in depths:
                 depths[nxt] = d + 1
                 order.append(nxt)
-                e = edge_index.get((cur, nxt))
+                # Upstream BFS walks edges against their src→dst flow, so the
+                # (cur, nxt) pair is reversed there; try both orientations.
+                e = edge_index.get((cur, nxt)) or edge_index.get((nxt, cur))
                 if e is not None:
                     reached_edges.append(e)
     reachable = [n for n in depths if n != node_id]

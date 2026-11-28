@@ -36,6 +36,10 @@ export type TaskItem = {
 	note?: string | null;
 	context_refs?: ULID[];
 	retry_count?: number;
+	/** Tiered model routing: present when the dispatch requested the cheap tier. */
+	model_tier?: "strong" | "cheap";
+	/** True when cheap was requested but the worker has no cheap_model configured. */
+	tier_fallback?: boolean;
 };
 export type TasksPayload = {
 	kind: "tasks";
@@ -407,6 +411,8 @@ export type AgentSetup = {
 	adapter_id?: string | null;
 	/** Backend model id, e.g. "claude-sonnet-4-6" or "anthropic/claude-opus-4-7". */
 	model?: string | null;
+	/** Optional cheap-tier model (same adapter/endpoint) for dispatch model_tier="cheap". */
+	cheap_model?: string | null;
 	/** Optional per-contact HTTP endpoint. The API key is write-only and is never returned. */
 	api_base_url?: string | null;
 	has_api_key?: boolean;
@@ -488,6 +494,8 @@ export type Literature = {
 	status: LiteratureStatus;
 	pdf_path: string | null;
 	text_path: string | null;
+	/** Multimodal parse tally (spec 09 §9.5); null until the background parse finishes. */
+	parse_stats?: { ocr_pages: number; figures: number; tables: number } | null;
 	created_at: string;
 	updated_at: string;
 };
@@ -501,6 +509,20 @@ export type EmbeddingConfigView = {
 	has_api_key: boolean;
 	local_available: boolean;
 	models: { id: string; label: string; dim: number }[];
+};
+
+/** Scan-page OCR config (spec 09 §9.5). `local` needs the rapidocr extra. */
+export type OcrConfigView = {
+	mode: "off" | "local" | "vision";
+	local_available: boolean;
+};
+
+/** Vision-model config for figure captions (spec 09 §9.5; key is write-only). */
+export type VisionConfigView = {
+	api_base_url: string;
+	api_model: string;
+	has_api_key: boolean;
+	enabled: boolean;
 };
 
 export type IndexJobState = "idle" | "running" | "done" | "error";
@@ -525,6 +547,9 @@ export type IndexStatus = {
 	config_model_id: string;
 };
 
+/** Provenance of an indexed chunk (spec 09 §9.4). Defaults to "text" for legacy rows. */
+export type LiteratureChunkKind = "text" | "ocr" | "figure" | "table";
+
 /** One cosine hit from /api/research/search, joined with paper metadata. */
 export type LiteratureSearchHit = {
 	score: number;
@@ -536,6 +561,9 @@ export type LiteratureSearchHit = {
 	page: number | null;
 	chunk_index: number;
 	content: string;
+	kind?: LiteratureChunkKind;
+	/** "{lit_id}/fig-N.png" or "{lit_id}/tbl-N.md" for figure/table chunks; else null. */
+	asset_path?: string | null;
 };
 
 // ── Scientific-data lineage (ErgalicsStudio P0-1) ───────────────────
@@ -1134,4 +1162,375 @@ export type TraceViewData = {
 	time_domain?: { start_ms: number; end_ms: number };
 	stats: TraceViewStats;
 	rules_version?: string;
+};
+
+// ── Venue template library (科研工作流 08 §8.2–8.9) ──────────────────
+export type VenueTemplateType =
+	| "latex"
+	| "docx"
+	| "pdf-guideline"
+	| "sample-paper"
+	| "csl";
+export type VenueTemplateStatus = "draft" | "confirmed" | "archived";
+
+export type VenueTemplate = {
+	id: string;
+	workspace_id: string | null;
+	venue_name: string;
+	aliases: string[];
+	publisher: string | null;
+	issn: string | null;
+	template_type: VenueTemplateType;
+	year_edition: string | null;
+	profile_json: Record<string, unknown>;
+	profile_path: string | null;
+	source_files: string[];
+	version: number;
+	status: VenueTemplateStatus;
+	created_at: string;
+	updated_at: string;
+};
+
+export type VenueTemplateDetail = VenueTemplate & {
+	dir: string;
+	versions: number[];
+};
+
+/** GET /api/templates/search — only CONFIRMED templates match; an empty
+ *  result list is an honest miss, never a fabricated near-match. */
+export type TemplateMatch = {
+	template_id: string;
+	venue_name: string;
+	aliases: string[];
+	publisher: string | null;
+	issn: string | null;
+	template_type: VenueTemplateType;
+	year_edition: string | null;
+	version: number;
+	status: VenueTemplateStatus;
+	score: number;
+	match_type: "issn" | "name" | "alias" | "semantic";
+	warning: string | null;
+};
+
+// ── Writing evaluation (blueprint §7 / P1-D) ─────────────────────────
+export type WritingEvalSetSummary = {
+	set_id: string;
+	version: string;
+	variant: string;
+	discipline: "stem" | "humanities" | "mixed";
+	description: string;
+	schema_version: string;
+	created_at: string | null;
+	n_cases: number;
+	source: "bundled" | "disk";
+};
+
+/** POST /api/writing-eval/run is SYNCHRONOUS: the aggregate arrives when all
+ *  cases finish. Per-case rows persist as BenchmarkRunRow (writing/ prefix). */
+export type WritingEvalRunResult = {
+	set_id: string;
+	version: string;
+	variant: string;
+	discipline: string;
+	schema_version: string;
+	ran_at: string;
+	n_cases: number;
+	n_passed: number;
+	metrics: {
+		citation_truth_rate: number | null;
+		claim_evidence_alignment: number | null;
+		consistency_pass: number | null;
+	};
+	avg_review_rounds: number | null;
+	composite: number | null;
+	alignment_methods: string[];
+	runs: {
+		id: string;
+		case_key: string;
+		status: string;
+		score: number | null;
+	}[];
+};
+
+// ── U8 benchmark suites (offline harness reports on a scratch DB) ────
+export type BenchmarkSuiteInfo = {
+	suite: string;
+	metric_impl_version: string;
+	thresholds: Record<string, number>;
+};
+
+export type SuiteReportEntry = {
+	suite: string;
+	cases: number;
+	all_met: boolean;
+	metrics: Record<string, number>;
+	thresholds_met: Record<string, boolean>;
+	metric_impl_version: string;
+	artifact_dir: string;
+	manifest_sha256: string;
+};
+
+export type BenchmarkSuiteReport = {
+	benchmark: string;
+	generated_at: string;
+	suites: SuiteReportEntry[];
+	gates_met: boolean;
+	perf_all_met: boolean;
+	honest_boundary: string;
+	dimensions?: Record<
+		string,
+		{
+			gates_met?: boolean;
+			budgets_met?: boolean;
+			environment_dependent?: boolean;
+			metrics: Record<string, number>;
+		}
+	>;
+};
+
+// ── Deletion / active forgetting (Gatemen; governance/deletion.py) ───
+export type DeletionActionStatus = "running" | "completed" | "skipped" | "failed";
+export type DeletionAction = {
+	id: string;
+	resource_type: string;
+	resource_id: string;
+	action: string;
+	status: DeletionActionStatus;
+	evidence_ref: string | null;
+	error_code: string | null;
+	attempt: number;
+};
+
+export type DeletionProbe = {
+	probe: "direct" | "confirm" | "synonym" | "indirect";
+	passed: boolean;
+	detail: string;
+};
+
+export type DeletionRequest = {
+	deletion_id: string;
+	conv_id: string;
+	requested_by: string;
+	root_resource_refs: string[];
+	subject_ids: string[];
+	scope: string;
+	reason: string | null;
+	status: "pending" | "running" | "completed" | "partial";
+	epoch_before: string;
+	epoch_after: string;
+	created_at: string | null;
+	completed_at: string | null;
+	actions: DeletionAction[];
+};
+
+/** POST response when the kill-switch is off — no deletion_id is issued. */
+export type DeletionSkipped = {
+	status: "skipped";
+	reason: string;
+	conv_id: string;
+};
+
+/** POST success receipt — leaner than the GET record (no refs/requested_by);
+ *  probes are only present here, never on GET. */
+export type DeletionReceipt = {
+	deletion_id: string;
+	conv_id: string;
+	status: DeletionRequest["status"];
+	epoch_before: string;
+	epoch_after: string;
+	actions: DeletionAction[];
+	probes: DeletionProbe[];
+};
+
+export type DeletionCreateResult = DeletionReceipt | DeletionSkipped;
+
+// ── Research deep configs (api/research_routes.py) ───────────────────
+export type EvidenceConfigView = {
+	api_base_url: string;
+	api_model: string;
+	has_api_key: boolean;
+	max_chunks: number;
+	enabled: boolean;
+};
+
+export type CitationConfigView = {
+	has_s2_api_key: boolean;
+	crossref_mailto: string;
+};
+
+export type ExternalSearchServer = {
+	id: string;
+	label: string;
+	package: string;
+	license: string;
+	homepage: string;
+	note: string;
+	enabled: boolean;
+	env_keys: string[];
+	has_env: Record<string, boolean>;
+	missing_env: string[];
+};
+
+export type ExternalSearchConfigView = { servers: ExternalSearchServer[] };
+
+// ── Runtime ledger (read-only inspector; UPDATE U0–U8) ───────────────
+export type RuntimeRunSummary = {
+	id: string;
+	conv_id: string;
+	root_turn_id: string | null;
+	trigger_message_id: string | null;
+	root_run_id: string | null;
+	parent_run_id: string | null;
+	status: string;
+	outcome: string | null;
+	active_branch_id: string | null;
+	head_envelope_id: string | null;
+	lease_epoch: number;
+	purpose: string | null;
+	policy_subject_id: string | null;
+	version: number;
+	created_at: string;
+	started_at: string | null;
+	finished_at: string | null;
+};
+
+export type RuntimeBranchSummary = {
+	id: string;
+	run_id: string;
+	agent_id: string | null;
+	task_id: string | null;
+	lane_key: string | null;
+	parent_branch_id: string | null;
+	status: string;
+	head_envelope_id: string | null;
+	version: number;
+	created_at: string;
+	finished_at: string | null;
+};
+
+export type RuntimeAttemptSummary = {
+	id: string;
+	run_id: string;
+	branch_id: string;
+	turn_id: string | null;
+	agent_id: string | null;
+	attempt_no: number;
+	retry_of_turn_id: string | null;
+	status: string;
+	start_commit_sha: string | null;
+	end_commit_sha: string | null;
+	started_at: string | null;
+	ended_at: string | null;
+};
+
+export type RuntimeEnvelopeSummary = {
+	id: string;
+	run_id: string;
+	branch_id: string;
+	attempt_id: string | null;
+	turn_id: string | null;
+	seq: number;
+	parent_envelope_id: string | null;
+	envelope_hash: string;
+	schema_version: number;
+	body: Record<string, unknown>;
+	created_at: string;
+};
+
+export type RuntimeRunDetail = {
+	run: RuntimeRunSummary;
+	branches: (RuntimeBranchSummary & {
+		attempts: RuntimeAttemptSummary[];
+		envelopes: RuntimeEnvelopeSummary[];
+	})[];
+};
+
+export type RuntimeWait = {
+	id: string;
+	run_id: string;
+	branch_id: string | null;
+	conv_id: string;
+	wait_kind: string;
+	source_object_type: string | null;
+	source_object_id: string | null;
+	status: string;
+	resume_strategy: string | null;
+	expected_run_version: number | null;
+	expected_lease_epoch: number | null;
+	payload: Record<string, unknown>;
+	response: Record<string, unknown> | null;
+	version: number;
+	created_at: string;
+	expires_at: string | null;
+	resolved_at: string | null;
+};
+
+export type RuntimeCheckpoint = {
+	id: string;
+	run_id: string;
+	branch_id: string | null;
+	conv_id: string;
+	parent_checkpoint_id: string | null;
+	status: "preparing" | "committed" | "invalidated";
+	envelope_id: string | null;
+	message_head_id: string | null;
+	memory_projection_id: string | null;
+	workspace_snapshot_id: string | null;
+	git_base_sha: string | null;
+	git_head_sha: string | null;
+	effect_cursor: number | null;
+	event_cursor: number | null;
+	policy_version: number | null;
+	deletion_epoch: number | null;
+	manifest_hash: string | null;
+	invalidation_reason: string | null;
+	prepared_at: string | null;
+	committed_at: string | null;
+	invalidated_at: string | null;
+};
+
+export type RuntimeEffect = {
+	id: string;
+	run_id: string;
+	branch_id: string | null;
+	conv_id: string;
+	effect_kind: string;
+	target_system: string;
+	operation: string;
+	idempotency_key: string;
+	status: string;
+	attempt: number;
+	provider_operation_id: string | null;
+	request_hash: string | null;
+	response_hash: string | null;
+	result_summary: string | null;
+	retry_policy: string | null;
+	risk_level: string | null;
+	error_code: string | null;
+	prepared_at: string | null;
+	dispatched_at: string | null;
+	completed_at: string | null;
+	reconciled_at: string | null;
+};
+
+export type RuntimeLease = {
+	id: string;
+	run_id: string;
+	conv_id: string;
+	worker_id: string;
+	epoch: number;
+	status: string;
+	acquired_at: string;
+	expires_at: string;
+	renewed_at: string | null;
+	released_at: string | null;
+};
+
+export type RuntimeEvent = {
+	event_id: string;
+	event_type: string;
+	schema_version: number;
+	aggregate_type: string;
+	[key: string]: unknown;
 };

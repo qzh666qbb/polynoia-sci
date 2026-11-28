@@ -73,3 +73,16 @@ def test_experiment_design_absorbed_docking_prep():
     # design-only, compute deferred to host / chem-informatics
     assert "chem-informatics" in body
     assert "只设计不执行" in body
+
+
+def test_figure_caption_discipline_synced():
+    # spec 09 §9.6⑩/§9.7: figure/table captions are model-generated leads, not
+    # source text — both writing skills must tell the agent to re-check the
+    # original image (asset_path) before citing, and never cite a failed caption.
+    for name in ("academic-writing", "literature-review"):
+        body = _body(name)
+        assert "kind=figure/table" in body
+        assert "模型生成解读" in body
+        assert "回看原图" in body
+        assert "asset_path" in body
+        assert "[caption 失败]" in body and "[未生成解读]" in body

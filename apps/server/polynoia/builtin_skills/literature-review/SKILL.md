@@ -12,6 +12,7 @@ description: 系统化文献综述流水线：入库核对、DOI 去重、按纳
 - **标准先行**：纳入/排除标准在筛选开始前确定，用 `remember`（kind=contract）固化；中途变更必须用 `remember`（kind=decision）记录原因，并对已筛文献回溯复核。
 - **引用可归因**：综述中每个论断都能落到具体证据块——`search_literature` 命中的 chunk_id（文献+页码+块）。配置了证据模型时优先采用高 relevance_score 且 evidence_summary 支持论断的块；用 `GET /api/literature/{id}/text` 读全文核对（全文含 `<!-- page: N -->` 页码标记）。发现证据互相矛盾（可用 detect_contradictions pass）时如实呈现分歧，不静默取舍。
 - **原文与推断分离**：文献说了什么、你的推断是什么，分开表述；不确定的字段留空并标注，不凭猜测补全。
+- **图表 caption 是线索不是原文**：`search_literature` 命中 kind=figure/table 的块时，其 caption 为模型生成解读，引用前须按 asset_path 回看原图（`GET /api/literature/{id}/assets/{name}`）核验数字与结论；caption 标 [caption 失败]/[未生成解读] 时不得据此引用。
 
 ## 阶段流水线
 

@@ -104,7 +104,10 @@ def test_double_freeze_raises() -> None:
         reg.freeze()
 
 
-def test_freeze_contracts_locks_singleton_and_fails_fast_on_recall() -> None:
+def test_freeze_contracts_locks_singleton_and_fails_fast_on_recall(monkeypatch) -> None:
+    # The process-wide singleton may already be frozen by an earlier lifespan
+    # test; swap in a fresh registry so this assertion is order-independent.
+    monkeypatch.setattr(c, "CONTRACTS", c.ContractRegistry())
     snap = c.freeze_contracts()
     assert c.CONTRACTS.is_frozen
     assert snap.sha256 == c.build_live_snapshot().sha256

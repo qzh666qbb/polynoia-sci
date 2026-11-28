@@ -407,7 +407,7 @@ def judge_alignment(
             "score": _VERDICT_SCORE[gold],
             "method": "gold-label",
             "verdict": gold,
-            "note": "人工标注金标签",
+            "note": "给定金标签",
         }
     if cfg.enabled and claim and evidence:
         try:

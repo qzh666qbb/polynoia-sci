@@ -8,31 +8,122 @@ the DB keeps metadata only. Upload follows the raw-body convention of
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
+import shutil
 from pathlib import Path
 
+import pymupdf
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from polynoia.domain.entities import Literature, new_ulid
+from polynoia.research import figures, ocr
 from polynoia.research.chunking import chunk_text
 from polynoia.research.indexer import index_new_chunks
-from polynoia.research.pdf_ingest import extract_pdf
+from polynoia.research.pdf_ingest import extract_pdf, is_text_empty
 from polynoia.settings import settings
 from polynoia.storage import repo as storage_repo
 from polynoia.storage.db import SessionLocal
 
 router = APIRouter()
 
+logger = logging.getLogger(__name__)
+
 MAX_PDF_BYTES = 50 * 1024 * 1024
 
 _bg_tasks: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> None:
+    task = asyncio.create_task(coro)
+    _bg_tasks.add(task)
+    task.add_done_callback(_bg_tasks.discard)
 
 
 def _lit_dir() -> Path:
     d = settings.files_dir / "literature"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def _parse_pdf_multimodal(
+    data: bytes, lit_id: str, title: str, ocr_cfg: ocr.OcrConfig, vis_cfg: figures.VisionConfig
+) -> dict:
+    """Sync worker: OCR empty pages + extract figures/tables → augmented chunks.
+
+    Text pages are never overwritten; OCR only fills pages with no usable text
+    and marks them ``<!-- ocr: true -->``. Returns {text, chunks, stats}.
+    """
+    doc = pymupdf.open(stream=data, filetype="pdf")
+    try:
+        assets_dir = _lit_dir() / lit_id
+        page_texts: list[str] = []
+        ocr_pages = 0
+        for i in range(doc.page_count):
+            page = doc[i]
+            txt = page.get_text()
+            marker = f"<!-- page: {i + 1} -->"
+            if is_text_empty(txt):
+                recovered = ""
+                if ocr_cfg.mode == "local":
+                    try:
+                        recovered = ocr.ocr_page(page)
+                    except ocr.OcrError as exc:
+                        logger.info("OCR page %s failed for %s: %s", i + 1, lit_id, exc)
+                elif ocr_cfg.mode == "vision" and vis_cfg.enabled:
+                    try:
+                        recovered = figures.transcribe_page(vis_cfg, page)
+                    except figures.VisionError as exc:
+                        logger.info("vision OCR page %s failed: %s", i + 1, exc)
+                if recovered.strip():
+                    ocr_pages += 1
+                    page_texts.append(f"{marker}\n<!-- ocr: true -->\n{recovered}")
+                    continue
+            page_texts.append(f"{marker}\n{txt}")
+        text = "\n\n".join(page_texts)
+        chunks = chunk_text(text)
+        fig_chunks = figures.extract_figures(doc, assets_dir, lit_id, title, vis_cfg)
+        tbl_chunks = figures.extract_tables(doc, assets_dir, lit_id, title)
+        all_chunks = chunks + fig_chunks + tbl_chunks
+        for idx, c in enumerate(all_chunks):
+            c["chunk_index"] = idx
+        stats = {
+            "ocr_pages": ocr_pages,
+            "figures": len(fig_chunks),
+            "tables": len(tbl_chunks),
+        }
+        return {"text": text, "chunks": all_chunks, "stats": stats}
+    finally:
+        doc.close()
+
+
+async def _parse_multimodal(lit_id: str) -> None:
+    """Best-effort background multimodal parse + re-index; never raises."""
+    try:
+        async with SessionLocal() as db:
+            lit = await storage_repo.get_literature(db, lit_id)
+            ocr_cfg = await ocr.load_ocr_config(db)
+            vis_cfg = await figures.load_vision_config(db)
+        if lit is None or not lit.pdf_path or not Path(lit.pdf_path).is_file():
+            return
+        data = Path(lit.pdf_path).read_bytes()
+        result = await asyncio.to_thread(
+            _parse_pdf_multimodal, data, lit_id, lit.title, ocr_cfg, vis_cfg
+        )
+        stats = result["stats"]
+        async with SessionLocal() as db:
+            # Only rewrite text/chunks when the parse actually added something;
+            # a plain text PDF with no assets keeps its initial upload chunks.
+            if stats["ocr_pages"] or stats["figures"] or stats["tables"]:
+                if lit.text_path:
+                    Path(lit.text_path).write_text(result["text"], encoding="utf-8")
+                await storage_repo.replace_chunks(db, lit_id, result["chunks"])
+            await storage_repo.update_literature(db, lit_id, {"parse_stats": stats})
+            await db.commit()
+        await index_new_chunks(lit_id)
+    except Exception as exc:
+        logger.info("multimodal parse skipped for %s: %s", lit_id, exc)
 
 
 class LiteratureCreate(BaseModel):
@@ -116,10 +207,9 @@ async def upload_literature(
         if chunks:
             await storage_repo.replace_chunks(db, lit_id, chunks)
         await db.commit()
-    if chunks:
-        task = asyncio.create_task(index_new_chunks(lit_id))
-        _bg_tasks.add(task)
-        task.add_done_callback(_bg_tasks.discard)
+    # OCR + figure/table parse + indexing run in the background so upload never
+    # blocks on them (spec 09 §9.5/§9.6). parse_stats is filled when it finishes.
+    _spawn(_parse_multimodal(lit_id))
     return lit.model_dump(mode="json")
 
 
@@ -195,6 +285,7 @@ async def delete_literature(lit_id: str):
         for p in (lit.pdf_path, lit.text_path):
             if p:
                 Path(p).unlink(missing_ok=True)
+        shutil.rmtree(_lit_dir() / lit_id, ignore_errors=True)
     return {"ok": True}
 
 
@@ -217,3 +308,38 @@ async def serve_literature_text(lit_id: str):
         content=Path(lit.text_path).read_text(encoding="utf-8"),
         media_type="text/markdown; charset=utf-8",
     )
+
+
+@router.post("/api/literature/{lit_id}/reparse")
+async def reparse_literature(lit_id: str):
+    """Re-run OCR + figure/table parse on the stored PDF (background)."""
+    async with SessionLocal() as db:
+        lit = await storage_repo.get_literature(db, lit_id)
+    if lit is None or not lit.pdf_path or not Path(lit.pdf_path).is_file():
+        raise HTTPException(status_code=404, detail="PDF not found")
+    _spawn(_parse_multimodal(lit_id))
+    return {"ok": True, "job": "parsing"}
+
+
+_ASSET_MEDIA = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".md": "text/markdown; charset=utf-8",
+}
+
+
+@router.get("/api/literature/{lit_id}/assets/{name}")
+async def serve_literature_asset(lit_id: str, name: str):
+    """Serve a figure/table asset, confined to this paper's directory (spec 09
+    §9.5, path-traversal guarded like the spec 08 file endpoint)."""
+    if not lit_id.isalnum():
+        raise HTTPException(status_code=400, detail="invalid literature id")
+    if "/" in name or "\\" in name or name in {"", ".", ".."}:
+        raise HTTPException(status_code=400, detail="invalid asset name")
+    base = (_lit_dir() / lit_id).resolve()
+    target = (base / name).resolve()
+    if not target.is_relative_to(base) or not target.is_file():
+        raise HTTPException(status_code=404, detail="asset not found")
+    media = _ASSET_MEDIA.get(target.suffix.lower(), "application/octet-stream")
+    return Response(content=target.read_bytes(), media_type=media)

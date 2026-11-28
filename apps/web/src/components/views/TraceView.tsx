@@ -16,7 +16,7 @@
  *
  * 视觉：沿用系统暖纸编辑风 — 主题 token、语义状态色、font-display 标题、骨架屏。
  */
-import { Activity, ArrowLeftRight, FileUp, Info, Loader2, RefreshCw, Waypoints } from "lucide-react";
+import { Activity, ArrowLeftRight, FileUp, Info, Loader2, MessagesSquare, RefreshCw, Waypoints } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { CausalDagView } from "../trace/CausalDagView";
 import { TraceImportPanel } from "../trace/TraceImportPanel";
@@ -91,6 +91,26 @@ export function TraceView() {
 	// import is an external file view, independent of any conversation.
 	const convScoped = mode === "waterfall" || mode === "dag";
 
+	const [convTitle, setConvTitle] = useState<string | null>(null);
+	useEffect(() => {
+		if (!convId) {
+			setConvTitle(null);
+			return;
+		}
+		let cancelled = false;
+		api
+			.getConv(convId)
+			.then((c) => {
+				if (!cancelled) setConvTitle(c.title);
+			})
+			.catch(() => {
+				if (!cancelled) setConvTitle(null);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [convId]);
+
 	const reload = useCallback(async () => {
 		if (!convId) {
 			setData(null);
@@ -130,6 +150,20 @@ export function TraceView() {
 					{convScoped && data?.run_id && (
 						<span className="text-[11px] text-[var(--color-fg-3)] bg-[var(--color-surface-2)] rounded-full px-2 py-0.5 font-mono tabular">
 							{data.run_id}
+						</span>
+					)}
+					{convScoped && convId && (
+						<span
+							className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-surface-2)] text-[12px] text-[var(--color-fg-2)] max-w-[260px]"
+							title={t("scopeConvHint", lang)}
+						>
+							<MessagesSquare size={13} className="flex-shrink-0" />
+							<span className="text-[10.5px] opacity-70 flex-shrink-0">
+								{t("scopeConv", lang)}
+							</span>
+							<span className="truncate font-medium">
+								{convTitle ?? convId}
+							</span>
 						</span>
 					)}
 					<div className="flex-1" />
