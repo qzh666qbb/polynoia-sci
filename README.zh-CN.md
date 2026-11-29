@@ -19,6 +19,11 @@
   以及关于决策与成果的持久、范围明确的工作记忆。
 </p>
 
+> **本仓库为 Polynoia 科研版（sci）**：在通用底座之上落地文献库、双模式 RAG、复现锁等科研能力，
+> 面向 2026 Qoder 高校创造力大赛科研场景。原版通用底座见
+> [JuneQQQ/polynoia](https://github.com/JuneQQQ/polynoia)；下方桌面版 DMG 为科研功能合入前的
+> 原版基线，**科研版请从源码运行**。
+
 [快速开始](#快速开始) · [下载 macOS Apple Silicon](https://github.com/JuneQQQ/polynoia/releases/latest) · [文档](#文档与社区) · [参与贡献](CONTRIBUTING.md)
 
 [![Latest release](https://img.shields.io/github/v/release/JuneQQQ/polynoia?display_name=tag&sort=semver&label=release)](https://github.com/JuneQQQ/polynoia/releases/latest)
@@ -92,7 +97,7 @@ RAG 问答、多模态应用、垂直科研 Copilot 与 Agent 工作流，都被
 | 科研方向 | 在 Polynoia 里的落地 |
 |---|---|
 | 文献整理与综述 | 文献库 + 筛选契约 + 证据矩阵 + 主题综述 + BibTeX |
-| 实验数据处理 | 数据体检 → 口径契约 → 可复现 pandas/scipy 脚本 → 图表报告 |
+| 实验数据处理 | 数据体检 → 口径契约 → 可复现 pandas/scipy 脚本 → 图表报告；数据血缘 / 复现锁 / 实验对比 / 执行追踪四个专属面板 |
 | RAG 问答 | 双模式嵌入 + 向量索引 + 问文献面板 + `search_literature` |
 | 智能体 / Agent 工作流 | 五角色编排、dispatch 派活、remember 契约、present 交付 |
 | 垂直科研 Copilot | 角色预设 + 技能包 + 范围明确的工作记忆 |
@@ -137,15 +142,19 @@ Agent 再次参与项目工作时，它的个人工作记忆可以把这个代�
 
 桌面应用会直接使用已在 Mac 上安装并完成身份验证的编码 Agent CLI。
 
+> 注意：可下载 DMG 为**原版基线**（科研功能合入前），不含文献库、RAG 等科研能力；
+> 体验科研版请按下方「从源码运行」。
+
 ### 从源码运行
 
 前置要求：**Git**、**Make**、**Python 3.12+**、**Node.js 22+**、**uv**，以及
 **pnpm 9**（首选）。开始让 Agent 工作之前，请至少安装 Claude Code、Codex 0.118.0+ 或 OpenCode
-中的一个，并完成身份验证。
+中的一个，并完成身份验证；也可以不装 CLI，为角色配置**自定义 API**（OpenAI 兼容，如 DeepSeek），
+科研链路同样可以跑通。
 
 ```bash
-git clone https://github.com/JuneQQQ/polynoia.git
-cd polynoia
+git clone https://github.com/qzh666qbb/polynoia-sci.git
+cd polynoia-sci
 make install
 make dev
 ```

@@ -19,6 +19,13 @@
   and durable, scoped memory of decisions and outcomes.
 </p>
 
+> **This repository is Polynoia Research Edition (sci)**: the general foundation plus
+> research capabilities (literature library, dual-mode RAG, reproducibility locks, and more),
+> built for the 2026 Qoder University Creativity Competition research scenario. The original
+> general-purpose base lives at [JuneQQQ/polynoia](https://github.com/JuneQQQ/polynoia); the
+> downloadable desktop DMG below is the pre-research baseline — **run the research edition
+> from source**.
+
 [Get started](#quick-start) · [Download macOS Apple Silicon](https://github.com/JuneQQQ/polynoia/releases/latest) · [Docs](#documentation-and-community) · [Contribute](CONTRIBUTING.md)
 
 [![Latest release](https://img.shields.io/github/v/release/JuneQQQ/polynoia?display_name=tag&sort=semver&label=release)](https://github.com/JuneQQQ/polynoia/releases/latest)
@@ -103,6 +110,10 @@ for the cloud.
 - **One-click research team** — pick the "research team" template when creating a project
   to auto-staff all five roles, bind the workflow skills, and seed a project-brief group
   conversation with the coordinator ready to delegate.
+- **Experiment data panels** — four dedicated views (data lineage, reproducibility locks,
+  experiment compare, execution trace) freeze six drift anchors (data/code/params/seed/
+  version/deps) and verify reruns by tolerance-based comparison, on top of the
+  `experiment-data` skill's reproducible pandas/scipy pipeline.
 
 ## See Polynoia at work
 
@@ -147,15 +158,21 @@ newer**.
 The desktop app uses the coding-agent CLIs already installed and authenticated on
 your Mac.
 
+> Note: the downloadable DMG is the **original baseline** (before research features were
+> merged) and does not include the literature library, RAG, or other research capabilities.
+> For the research edition, use "Run from source" below.
+
 ### Run from source
 
 Prerequisites: **Git**, **Make**, **Python 3.12+**, **Node.js 22+**, **uv**, and
 **pnpm 9** (preferred). Install and authenticate at least one of Claude Code,
-Codex 0.118.0+, or OpenCode before asking an agent to work.
+Codex 0.118.0+, or OpenCode before asking an agent to work. Alternatively, skip the CLI
+entirely and configure a **custom API** (OpenAI-compatible, e.g. DeepSeek) per role — the
+research pipeline works either way.
 
 ```bash
-git clone https://github.com/JuneQQQ/polynoia.git
-cd polynoia
+git clone https://github.com/qzh666qbb/polynoia-sci.git
+cd polynoia-sci
 make install
 make dev
 ```
